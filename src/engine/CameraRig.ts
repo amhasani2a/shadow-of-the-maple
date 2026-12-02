@@ -24,12 +24,24 @@ export class CameraRig {
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(35, aspect, 0.5, 220);
+    this.setAspect(aspect);
     this.camera.position.set(0, 16, 22);
     this.camera.lookAt(0, 0, 0);
   }
 
   public setAspect(aspect: number): void {
     this.camera.aspect = aspect;
+    // Widen FOV gracefully on narrow portrait phones so combat sightlines stay clear!
+    if (aspect < 0.85) {
+      this.camera.fov = 50;
+      this.baseOffset.set(0, 16.5, 21.5);
+    } else if (aspect < 1.15) {
+      this.camera.fov = 42;
+      this.baseOffset.set(0, 15.2, 20.5);
+    } else {
+      this.camera.fov = 35;
+      this.baseOffset.set(0, 14.5, 19.5);
+    }
     this.camera.updateProjectionMatrix();
   }
 

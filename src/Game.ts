@@ -13,6 +13,7 @@ import { I18N } from './i18n';
 import { SaveManager } from './save/SaveManager';
 import type { BiomeId } from './types';
 import { HudUI } from './ui/HudUI';
+import { TouchControls } from './ui/TouchControls';
 import { ChunkManager } from './world/ChunkManager';
 import { SpatialHash } from './world/SpatialHash';
 import { CAMPS, getBiomeAt, SHRINES } from './world/WorldConfig';
@@ -44,11 +45,14 @@ export class Game {
   private player!: PlayerController;
   private enemyManager!: EnemyManager;
   private hud!: HudUI;
+  private touchControls!: TouchControls;
 
   private mode: AppMode = 'title';
   private currentBiome: BiomeId = 'bamboo';
   private elapsedSeconds = 0;
   private deathBannerTriggered = false;
+  private hasInteractAvailable = false;
+  private hasDangerInteract = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -143,8 +147,16 @@ export class Game {
           this.cameraRig.setShakeStrength(val);
           this.saveManager.save();
         },
+        onInteractTap: () => {
+          this.input.triggerTouchAction('interact');
+        },
       }
     );
+
+    // Mount TouchControls as a sibling inside #app so language toggles never reset active touch pointers!
+    const appContainer = this.uiRoot.parentElement || document.body;
+    this.touchControls = new TouchControls(appContainer, this.input, saveData.lang, () => this.audio.unlock());
+    this.touchControls.setVisible(false);
 
     this.exposeDebugHandle();
     this.loop.start();
@@ -171,6 +183,7 @@ export class Game {
     this.mode = next;
     const isPlaying = next === 'playing';
     this.input.setGameplayActive(isPlaying);
+    this.touchControls?.setVisible(isPlaying);
     const saveData = this.saveManager.getData();
 
     if (isPlaying) {
@@ -203,6 +216,7 @@ export class Game {
     save.lang = save.lang === 'fa' ? 'en' : 'fa';
     this.saveManager.save();
     this.hud.setLanguage(save.lang, save);
+    this.touchControls?.setLanguage(save.lang);
   }
 
   private fastTravelToShrine(shrineId: string): void {
@@ -289,6 +303,12 @@ export class Game {
       this.saveManager.getData(),
       this.loop.getFps()
     );
+    this.touchControls?.updateDynamicState(
+      this.player.gourds,
+      this.player.stance,
+      this.hasInteractAvailable,
+      this.hasDangerInteract
+    );
   }
 
   private fixedUpdate(dt: number): void {
@@ -319,6 +339,8 @@ export class Game {
     const nearChest = this.worldEntities.findNearestClosedChest(this.player.x, this.player.z);
 
     if (execTarget && this.player.state !== 'DEAD') {
+      this.hasInteractAvailable = true;
+      this.hasDangerInteract = true;
       this.hud.setInteractPrompt(
         execTarget.isBackstab ? tr.prompts.backstab : tr.prompts.execute,
         true
@@ -327,16 +349,22 @@ export class Game {
         this.performExecution(execTarget.enemy, execTarget.isBackstab);
       }
     } else if (nearShrine && this.player.state !== 'DEAD') {
+      this.hasInteractAvailable = true;
+      this.hasDangerInteract = false;
       this.hud.setInteractPrompt(tr.prompts.restShrine, false);
       if (this.input.consumeBuffer('interact')) {
         this.restAtShrine(nearShrine.def.id, nearShrine.def.x, nearShrine.def.z);
       }
     } else if (nearChest && this.player.state !== 'DEAD') {
+      this.hasInteractAvailable = true;
+      this.hasDangerInteract = false;
       this.hud.setInteractPrompt(tr.prompts.openChest, false);
       if (this.input.consumeBuffer('interact')) {
         this.openScrollChest(nearChest.def.id);
       }
     } else {
+      this.hasInteractAvailable = false;
+      this.hasDangerInteract = false;
       this.hud.setInteractPrompt(null);
     }
 

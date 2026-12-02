@@ -25,6 +25,7 @@ export interface HudCallbacks {
   onVolumeChange: (val: number) => void;
   onToggleMusic: () => void;
   onShakeChange: (val: number) => void;
+  onInteractTap: () => void;
 }
 
 /**
@@ -126,25 +127,40 @@ export class HudUI {
     this.root.innerHTML = `
       <!-- LIVE GAMEPLAY HUD -->
       <div class="hud-layer hidden" id="hud-layer">
-        <div class="hud-status">
-          <div class="bar-row">
-            <div class="bar-label"><span>${t.hp}</span><span id="hud-hp-txt" dir="ltr">120 / 120</span></div>
-            <div class="bar-track tall"><div class="bar-fill hp" id="hud-hp-fill"></div></div>
-          </div>
-          <div class="bar-row">
-            <div class="bar-label"><span>${t.stamina}</span><span></span></div>
-            <div class="bar-track"><div class="bar-fill stamina" id="hud-stam-fill"></div></div>
-          </div>
-          <div class="bar-row" style="margin-bottom:0">
-            <div class="bar-label"><span>${t.posture}</span><span></span></div>
-            <div class="bar-track"><div class="bar-fill posture" id="hud-post-fill"></div></div>
-          </div>
-          <div class="status-footer">
-            <div class="gourd-badge">
-              <span>${t.gourd} [R]</span>
-              <div class="gourd-pips" id="hud-gourds"></div>
+        <div class="hud-topbar">
+          <div class="hud-status">
+            <div class="bar-row">
+              <div class="bar-label"><span>${t.hp}</span><span id="hud-hp-txt" dir="ltr">120 / 120</span></div>
+              <div class="bar-track tall"><div class="bar-fill hp" id="hud-hp-fill"></div></div>
             </div>
-            <div class="stance-pill wind" id="hud-stance">${t.stances.wind.name} [Tab]</div>
+            <div class="bar-row">
+              <div class="bar-label"><span>${t.stamina}</span><span></span></div>
+              <div class="bar-track"><div class="bar-fill stamina" id="hud-stam-fill"></div></div>
+            </div>
+            <div class="bar-row" style="margin-bottom:0">
+              <div class="bar-label"><span>${t.posture}</span><span></span></div>
+              <div class="bar-track"><div class="bar-fill posture" id="hud-post-fill"></div></div>
+            </div>
+            <div class="status-footer">
+              <div class="gourd-badge">
+                <span class="gourd-txt">${t.gourd}</span>
+                <div class="gourd-pips" id="hud-gourds"></div>
+              </div>
+              <div class="stance-pill wind" id="hud-stance">${t.stances.wind.name}</div>
+            </div>
+          </div>
+
+          <div class="hud-minimap-wrap">
+            <div class="minimap-frame" id="minimap-click" title="${t.mapTitle} [M]">
+              <canvas id="minimap-canvas" width="160" height="160"></canvas>
+            </div>
+            <div class="minimap-meta">
+              <span id="hud-fps" dir="ltr">60 FPS</span>
+              <span class="fps-sep">•</span>
+              <button class="mini-btn" id="btn-mini-map" type="button">${this.lang === 'fa' ? 'نقشه' : 'Map'}</button>
+              <button class="mini-btn" id="btn-mini-pause" type="button">${this.lang === 'fa' ? 'منو' : 'Menu'}</button>
+              <button class="mini-btn" id="btn-mini-lang" type="button">${t.langToggle}</button>
+            </div>
           </div>
         </div>
 
@@ -162,21 +178,8 @@ export class HudUI {
           <div class="bar-track"><div class="bar-fill posture" id="boss-post-fill"></div></div>
         </div>
 
-        <div class="hud-minimap-wrap">
-          <div class="minimap-frame" id="minimap-click" title="${t.mapTitle} [M]">
-            <canvas id="minimap-canvas" width="160" height="160"></canvas>
-          </div>
-          <div class="minimap-meta">
-            <span id="hud-fps" dir="ltr">60 FPS</span>
-            <span>•</span>
-            <button class="mini-btn" id="btn-mini-map">[M]</button>
-            <button class="mini-btn" id="btn-mini-pause">[Esc]</button>
-            <button class="mini-btn" id="btn-mini-lang">${t.langToggle}</button>
-          </div>
-        </div>
-
         <div class="callout-banner" id="callout-banner"></div>
-        <div class="interact-prompt" id="interact-prompt"></div>
+        <button class="interact-prompt" id="interact-prompt" type="button"></button>
 
         <div class="controls-ribbon">
           <span><b>WASD</b> ${this.lang === 'fa' ? 'حرکت' : 'Move'}</span>
@@ -198,11 +201,11 @@ export class HudUI {
           <div class="game-subtitle">${t.subtitle}</div>
           <p class="tagline">${t.storyTagline}</p>
           <div class="btn-stack">
-            ${this.hasSave ? `<button class="btn primary" id="btn-continue">${t.continueGame}</button>` : ''}
-            <button class="btn ${this.hasSave ? '' : 'primary'}" id="btn-start-new">${t.playNew}</button>
+            ${this.hasSave ? `<button class="btn primary" id="btn-continue" type="button">${t.continueGame}</button>` : ''}
+            <button class="btn ${this.hasSave ? '' : 'primary'}" id="btn-start-new" type="button">${t.playNew}</button>
             <div class="btn-row">
-              <button class="btn" id="btn-show-controls">${t.controlsBtn}</button>
-              <button class="btn" id="btn-title-lang">${t.langToggle}</button>
+              <button class="btn" id="btn-show-controls" type="button">${t.controlsBtn}</button>
+              <button class="btn" id="btn-title-lang" type="button">${t.langToggle}</button>
             </div>
           </div>
         </div>
@@ -211,36 +214,43 @@ export class HudUI {
       <!-- CONTROLS MODAL -->
       <div class="overlay" id="controls-overlay">
         <div class="panel-card">
-          <h2 style="font-size:22px;color:var(--gold)">${t.controlsBtn}</h2>
+          <h2 class="modal-heading">${t.controlsBtn}</h2>
+          <p class="mobile-ctrl-note">${
+            this.lang === 'fa'
+              ? '📱 در موبایل: با جوی‌استیک سمت چپ حرکت کنید (کشیدن تا لبه = دویدن) و با دکمه‌های سمت راست ضربه، پَری دقیق و جاخالی بزنید.'
+              : '📱 Mobile: Drag the left analog joystick to move (pull to outer rim to sprint) and use the right action buttons for Slash, Parry, Heavy, and Dodge.'
+          }</p>
           <div class="controls-grid">
             ${t.controlsList.map((c) => `<div class="ctrl-item"><span>${c.action}</span><span class="ctrl-key">${c.key}</span></div>`).join('')}
           </div>
-          <button class="btn primary" id="btn-close-controls">${this.lang === 'fa' ? 'بستن' : 'Close'}</button>
+          <button class="btn primary" id="btn-close-controls" type="button">${this.lang === 'fa' ? 'بستن' : 'Close'}</button>
         </div>
       </div>
 
       <!-- PAUSE & SETTINGS OVERLAY -->
       <div class="overlay" id="pause-overlay">
         <div class="panel-card">
-          <h2 style="font-size:26px;margin-bottom:14px;color:var(--gold)">${t.paused}</h2>
+          <h2 class="modal-heading">${t.paused}</h2>
           <div class="setting-row">
             <span>${t.settings.volume}</span>
             <input type="range" id="set-volume" min="0" max="100" value="${Math.round(s.settings.masterVolume * 100)}" />
           </div>
           <div class="setting-row">
             <span>${t.settings.music}</span>
-            <button class="btn" style="padding:5px 14px;font-size:12px" id="btn-toggle-music">${s.settings.musicEnabled ? t.settings.on : t.settings.off}</button>
+            <button class="btn btn-compact" id="btn-toggle-music" type="button">${s.settings.musicEnabled ? t.settings.on : t.settings.off}</button>
           </div>
           <div class="setting-row">
             <span>${t.settings.shake}</span>
             <input type="range" id="set-shake" min="0" max="100" value="${Math.round(s.settings.shakeStrength * 100)}" />
           </div>
           <div class="btn-stack">
-            <button class="btn primary" id="btn-resume">${t.resume}</button>
-            <button class="btn" id="btn-pause-controls">${t.controlsBtn}</button>
-            <button class="btn" id="btn-pause-lang">${t.langToggle}</button>
-            <button class="btn" id="btn-return-shrine">${t.restartShrine}</button>
-            <button class="btn danger" id="btn-reset-save">${t.resetSave}</button>
+            <button class="btn primary" id="btn-resume" type="button">${t.resume}</button>
+            <div class="btn-row">
+              <button class="btn" id="btn-pause-controls" type="button">${t.controlsBtn}</button>
+              <button class="btn" id="btn-pause-lang" type="button">${t.langToggle}</button>
+            </div>
+            <button class="btn" id="btn-return-shrine" type="button">${t.restartShrine}</button>
+            <button class="btn danger" id="btn-reset-save" type="button">${t.resetSave}</button>
           </div>
         </div>
       </div>
@@ -248,8 +258,13 @@ export class HudUI {
       <!-- FULL WORLD MAP OVERLAY -->
       <div class="overlay" id="map-overlay">
         <div class="panel-card map-card">
-          <h2 style="font-size:22px;color:var(--gold)">${t.mapTitle}</h2>
-          <p style="font-size:12px;color:var(--parchment-dim);margin-top:3px">${t.fastTravelHint}</p>
+          <div class="map-header">
+            <div>
+              <h2 class="modal-heading" style="margin-bottom:2px">${t.mapTitle}</h2>
+              <p class="map-sub">${t.fastTravelHint}</p>
+            </div>
+            <button class="btn btn-compact primary" id="btn-close-map-top" type="button">✕</button>
+          </div>
           <canvas id="worldmap-canvas" width="520" height="520"></canvas>
           <div class="map-legend">
             <span><i class="legend-dot" style="background:#ffffff"></i>${t.legend.player}</span>
@@ -259,8 +274,8 @@ export class HudUI {
             <span><i class="legend-dot" style="background:#f5a742"></i>${t.legend.chest}</span>
             <span><i class="legend-dot" style="background:#ff4f38;border:1px solid #ffd359"></i>${t.legend.boss}</span>
           </div>
-          <div style="margin-top:14px">
-            <button class="btn primary" id="btn-close-map">${t.mapHint}</button>
+          <div class="map-footer">
+            <button class="btn primary" id="btn-close-map" type="button">${t.mapHint}</button>
           </div>
         </div>
       </div>
@@ -268,21 +283,21 @@ export class HudUI {
       <!-- DEATH OVERLAY -->
       <div class="overlay" id="death-overlay">
         <div class="panel-card">
-          <h2 style="font-size:36px;color:#e83a2c;font-weight:900">${t.deathTitle}</h2>
+          <h2 class="death-heading">${t.deathTitle}</h2>
           <p class="tagline">${t.deathSub}</p>
-          <button class="btn primary" id="btn-respawn">${t.respawnBtn}</button>
+          <button class="btn primary" id="btn-respawn" type="button">${t.respawnBtn}</button>
         </div>
       </div>
 
       <!-- VICTORY OVERLAY -->
       <div class="overlay" id="victory-overlay">
         <div class="panel-card">
-          <img class="crest-img" style="width:92px;height:92px" src="${this.crestUrl}" alt="Crest" />
-          <h2 style="font-size:34px;color:var(--gold);font-weight:900">${t.victoryTitle}</h2>
+          <img class="crest-img crest-sm" src="${this.crestUrl}" alt="Crest" />
+          <h2 class="victory-heading">${t.victoryTitle}</h2>
           <p class="tagline" style="margin-bottom:10px">${t.victorySub}</p>
           <div class="stats-strip" id="victory-stats"></div>
           <div class="btn-row">
-            <button class="btn primary" id="btn-victory-continue">${t.resume}</button>
+            <button class="btn primary" id="btn-victory-continue" type="button">${t.resume}</button>
           </div>
         </div>
       </div>
@@ -345,7 +360,9 @@ export class HudUI {
     this.root.querySelector('#btn-mini-map')?.addEventListener('click', () => this.cb.onToggleMap());
     this.root.querySelector('#minimap-click')?.addEventListener('click', () => this.cb.onToggleMap());
     this.root.querySelector('#btn-close-map')?.addEventListener('click', () => this.cb.onToggleMap());
+    this.root.querySelector('#btn-close-map-top')?.addEventListener('click', () => this.cb.onToggleMap());
     this.root.querySelector('#btn-mini-pause')?.addEventListener('click', () => this.cb.onTogglePause());
+    this.promptEl?.addEventListener('click', () => this.cb.onInteractTap());
 
     this.root.querySelector('#btn-show-controls')?.addEventListener('click', () => {
       this.controlsOverlay.classList.add('active');
@@ -493,7 +510,7 @@ export class HudUI {
 
     // Stance badge
     const stanceInfo = this.t.stances[player.stance];
-    this.stancePill.textContent = `${stanceInfo.name} [Tab]`;
+    this.stancePill.textContent = stanceInfo.name;
     this.stancePill.className = `stance-pill ${player.stance}`;
 
     // FPS badge

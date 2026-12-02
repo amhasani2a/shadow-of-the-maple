@@ -27,6 +27,12 @@ export class InputManager {
   private hasPointerMoved = false;
   private gameplayActive = false;
 
+  // Virtual touch controls state (driven by TouchControls on mobile/tablet)
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private touchSprint = false;
+  private touchGuardHeld = false;
+
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onMouseDownBound: (e: MouseEvent) => void;
@@ -60,7 +66,29 @@ export class InputManager {
     this.gameplayActive = active;
     if (!active) {
       this.mouseButtons.clear();
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      this.touchSprint = false;
+      this.touchGuardHeld = false;
     }
+  }
+
+  public setTouchMove(x: number, z: number, sprint: boolean): void {
+    this.touchMoveX = x;
+    this.touchMoveZ = z;
+    this.touchSprint = sprint;
+  }
+
+  public setTouchGuard(held: boolean): void {
+    if (held && !this.touchGuardHeld && this.gameplayActive) {
+      this.bufferAction('parry', 0.18);
+    }
+    this.touchGuardHeld = held;
+  }
+
+  public triggerTouchAction(action: 'light' | 'heavy' | 'parry' | 'dodge' | 'interact' | 'heal' | 'stance'): void {
+    if (!this.gameplayActive) return;
+    this.bufferAction(action, 0.18);
   }
 
   private bufferAction(name: string, duration = 0.16): void {
@@ -195,18 +223,29 @@ export class InputManager {
       gpGuard = Boolean(pad.buttons[4]?.pressed || pad.buttons[6]?.pressed);
     }
 
+    // Combine virtual touch joystick input cleanly
+    if (Math.hypot(this.touchMoveX, this.touchMoveZ) > 0.06) {
+      mx += this.touchMoveX;
+      mz += this.touchMoveZ;
+    }
+
     const len = Math.hypot(mx, mz);
     if (len > 1) {
       mx /= len;
       mz /= len;
     }
 
-    const sprint = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight') || gpSprint;
+    const sprint =
+      this.keysDown.has('ShiftLeft') ||
+      this.keysDown.has('ShiftRight') ||
+      gpSprint ||
+      this.touchSprint;
     const guardHeld =
       this.mouseButtons.has(2) ||
       this.keysDown.has('KeyL') ||
       this.keysDown.has('KeyF') ||
-      gpGuard;
+      gpGuard ||
+      this.touchGuardHeld;
 
     const aimLen = Math.hypot(this.pointerNdcX, this.pointerNdcY);
     const aimDirX = aimLen > 0.05 ? this.pointerNdcX / aimLen : 1;

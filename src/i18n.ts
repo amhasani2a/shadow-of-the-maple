@@ -129,8 +129,8 @@ export const I18N: Record<Lang, Translations> = {
     bossName: 'فرمانده کوروگانه',
     bossSubtitle: 'شوگون آهن سیاه',
     mapTitle: 'نقشه دره سایه افرا',
-    mapHint: 'برای بستن کلید M را بزنید',
-    fastTravelHint: 'برای سفر سریع روی معبدهای کشف‌شده کلیک کنید',
+    mapHint: 'بستن نقشه',
+    fastTravelHint: 'برای سفر سریع روی معبدهای کشف‌شده لمس یا کلیک کنید',
     legend: {
       player: 'موقعیت شما',
       shrine: 'معبد استراحت',
@@ -220,8 +220,8 @@ export const I18N: Record<Lang, Translations> = {
     bossName: 'Lord Kurogane',
     bossSubtitle: 'Shogun of Black Iron',
     mapTitle: 'Map of Maple Valley',
-    mapHint: 'Press M to close',
-    fastTravelHint: 'Click any discovered shrine to fast travel',
+    mapHint: 'Close Map',
+    fastTravelHint: 'Tap or click any discovered shrine to fast travel',
     legend: {
       player: 'You',
       shrine: 'Rest Shrine',
