@@ -2,7 +2,7 @@
 
 یک بازی اکشن دنیای باز سامورایی **۲.۵ بعدی (HD-2D)** ساخته‌شده با **TypeScript + Three.js + Vite**، با الهام از نقاشی مرکبی **Sumi-e / Ukiyo-e**، سبک بصری *Octopath Traveler / Trek to Yomi* و سیستم مبارزه دقیق و پَری‌محور *Sekiro*.
 
-🎮 **Play Online (GitHub Pages):** https://amhasani2a.github.io/shadow-of-the-maple/
+🎮 **Play Online (Live):** https://jobinhasani.ir/shadow-of-the-maple/ (GitHub Pages: `amhasani2a/shadow-of-the-maple`)
 
 ---
 
