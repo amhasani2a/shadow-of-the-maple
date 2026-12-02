@@ -1,0 +1,244 @@
+import type { InputSnapshot } from '../types';
+
+/**
+ * Unified Keyboard + Mouse + Gamepad Input Manager with Input Buffering.
+ * Buffers discrete combat inputs (light, heavy, parry, dodge, interact) for 160ms
+ * so presses made during hit-stop or late recovery frames execute crisply.
+ */
+export class InputManager {
+  private keysDown = new Set<string>();
+  private mouseButtons = new Set<number>();
+
+  private buffers: Record<string, number> = {
+    light: 0,
+    heavy: 0,
+    parry: 0,
+    dodge: 0,
+    interact: 0,
+    heal: 0,
+    stance: 0,
+    map: 0,
+    pause: 0,
+  };
+
+  private prevGamepadButtons: boolean[] = [];
+  private pointerNdcX = 0;
+  private pointerNdcY = 0;
+  private hasPointerMoved = false;
+  private gameplayActive = false;
+
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (e: KeyboardEvent) => void;
+  private readonly onMouseDownBound: (e: MouseEvent) => void;
+  private readonly onMouseUpBound: (e: MouseEvent) => void;
+  private readonly onMouseMoveBound: (e: MouseEvent) => void;
+  private readonly onContextMenuBound: (e: MouseEvent) => void;
+  private readonly onBlurBound: () => void;
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    this.onKeyDownBound = this.onKeyDown.bind(this);
+    this.onKeyUpBound = this.onKeyUp.bind(this);
+    this.onMouseDownBound = this.onMouseDown.bind(this);
+    this.onMouseUpBound = this.onMouseUp.bind(this);
+    this.onMouseMoveBound = this.onMouseMove.bind(this);
+    this.onContextMenuBound = (e) => e.preventDefault();
+    this.onBlurBound = () => {
+      this.keysDown.clear();
+      this.mouseButtons.clear();
+    };
+
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    this.canvas.addEventListener('mousedown', this.onMouseDownBound);
+    window.addEventListener('mouseup', this.onMouseUpBound);
+    window.addEventListener('mousemove', this.onMouseMoveBound);
+    this.canvas.addEventListener('contextmenu', this.onContextMenuBound);
+    window.addEventListener('blur', this.onBlurBound);
+  }
+
+  public setGameplayActive(active: boolean): void {
+    this.gameplayActive = active;
+    if (!active) {
+      this.mouseButtons.clear();
+    }
+  }
+
+  private bufferAction(name: string, duration = 0.16): void {
+    this.buffers[name] = Math.max(this.buffers[name] || 0, duration);
+  }
+
+  public consumeBuffer(name: string): boolean {
+    if ((this.buffers[name] || 0) > 0) {
+      this.buffers[name] = 0;
+      return true;
+    }
+    return false;
+  }
+
+  public peekBuffer(name: string): boolean {
+    return (this.buffers[name] || 0) > 0;
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (e.repeat) return;
+    const code = e.code;
+
+    if (code === 'Tab' || code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
+      if (this.gameplayActive) e.preventDefault();
+    }
+
+    this.keysDown.add(code);
+
+    if (code === 'KeyM') this.bufferAction('map', 0.12);
+    if (code === 'Escape' || code === 'KeyP') this.bufferAction('pause', 0.12);
+
+    if (!this.gameplayActive) return;
+
+    if (code === 'KeyJ') this.bufferAction('light');
+    if (code === 'KeyK' || code === 'KeyX') this.bufferAction('heavy');
+    if (code === 'KeyL' || code === 'KeyF') this.bufferAction('parry', 0.15);
+    if (code === 'Space') this.bufferAction('dodge', 0.16);
+    if (code === 'KeyE') this.bufferAction('interact', 0.18);
+    if (code === 'KeyR') this.bufferAction('heal', 0.18);
+    if (code === 'Tab' || code === 'KeyC') this.bufferAction('stance', 0.16);
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    this.keysDown.delete(e.code);
+  }
+
+  private onMouseDown(e: MouseEvent): void {
+    if (!this.gameplayActive) return;
+    this.mouseButtons.add(e.button);
+    if (e.button === 0) {
+      if (this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight')) {
+        this.bufferAction('heavy');
+      } else {
+        this.bufferAction('light');
+      }
+    } else if (e.button === 2) {
+      this.bufferAction('parry', 0.15);
+    } else if (e.button === 1) {
+      e.preventDefault();
+      this.bufferAction('heavy');
+    }
+  }
+
+  private onMouseUp(e: MouseEvent): void {
+    this.mouseButtons.delete(e.button);
+  }
+
+  private onMouseMove(e: MouseEvent): void {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.pointerNdcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdcY = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    this.hasPointerMoved = true;
+  }
+
+  public update(dt: number): void {
+    for (const k of Object.keys(this.buffers)) {
+      if (this.buffers[k] > 0) {
+        this.buffers[k] = Math.max(0, this.buffers[k] - dt);
+      }
+    }
+    this.pollGamepad();
+  }
+
+  private pollGamepad(): void {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = pads[0];
+    if (!pad) return;
+
+    const justPressed = (idx: number): boolean => {
+      const curr = Boolean(pad.buttons[idx]?.pressed);
+      const prev = Boolean(this.prevGamepadButtons[idx]);
+      return curr && !prev;
+    };
+
+    if (justPressed(9)) this.bufferAction('pause', 0.12); // Start
+    if (justPressed(8)) this.bufferAction('map', 0.12); // Select/Back
+
+    if (this.gameplayActive) {
+      if (justPressed(2) || justPressed(5)) this.bufferAction('light'); // X / RB
+      if (justPressed(3) || justPressed(7)) this.bufferAction('heavy'); // Y / RT
+      if (justPressed(4) || justPressed(6)) this.bufferAction('parry', 0.15); // LB / LT
+      if (justPressed(0) || justPressed(1)) this.bufferAction('dodge', 0.16); // A / B
+      if (justPressed(12)) this.bufferAction('heal', 0.16); // D-Up
+      if (justPressed(13)) this.bufferAction('stance', 0.16); // D-Down
+      if (justPressed(14) || justPressed(15)) this.bufferAction('interact', 0.16);
+    }
+
+    this.prevGamepadButtons = pad.buttons.map((b) => b.pressed);
+  }
+
+  public sample(): InputSnapshot {
+    let mx = 0;
+    let mz = 0;
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) mz -= 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) mz += 1;
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) mx -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) mx += 1;
+
+    let gpSprint = false;
+    let gpGuard = false;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = pads[0];
+    if (pad) {
+      const lx = Math.abs(pad.axes[0] || 0) > 0.18 ? pad.axes[0] : 0;
+      const ly = Math.abs(pad.axes[1] || 0) > 0.18 ? pad.axes[1] : 0;
+      if (Math.hypot(lx, ly) > 0.18) {
+        mx += lx;
+        mz += ly;
+      }
+      gpSprint = Boolean(pad.buttons[10]?.pressed);
+      gpGuard = Boolean(pad.buttons[4]?.pressed || pad.buttons[6]?.pressed);
+    }
+
+    const len = Math.hypot(mx, mz);
+    if (len > 1) {
+      mx /= len;
+      mz /= len;
+    }
+
+    const sprint = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight') || gpSprint;
+    const guardHeld =
+      this.mouseButtons.has(2) ||
+      this.keysDown.has('KeyL') ||
+      this.keysDown.has('KeyF') ||
+      gpGuard;
+
+    const aimLen = Math.hypot(this.pointerNdcX, this.pointerNdcY);
+    const aimDirX = aimLen > 0.05 ? this.pointerNdcX / aimLen : 1;
+    const aimDirZ = aimLen > 0.05 ? this.pointerNdcY / aimLen : 0;
+
+    return {
+      moveX: mx,
+      moveZ: mz,
+      sprint,
+      guardHeld,
+      lightPressed: this.peekBuffer('light'),
+      heavyPressed: this.peekBuffer('heavy'),
+      parryPressed: this.peekBuffer('parry'),
+      dodgePressed: this.peekBuffer('dodge'),
+      interactPressed: this.peekBuffer('interact'),
+      healPressed: this.peekBuffer('heal'),
+      stancePressed: this.peekBuffer('stance'),
+      mapPressed: this.peekBuffer('map'),
+      pausePressed: this.peekBuffer('pause'),
+      aimDirX,
+      aimDirZ,
+      hasPointerAim: this.hasPointerMoved,
+    };
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    this.canvas.removeEventListener('mousedown', this.onMouseDownBound);
+    window.removeEventListener('mouseup', this.onMouseUpBound);
+    window.removeEventListener('mousemove', this.onMouseMoveBound);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenuBound);
+    window.removeEventListener('blur', this.onBlurBound);
+  }
+}

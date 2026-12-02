@@ -1,0 +1,25 @@
+{
+  "name": "shadow-of-the-maple",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shadow of the Maple (سایه افرا) — HD-2D Japanese Samurai Open-World Action Game in Three.js",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview --port 4173",
+    "process-assets": "node scripts/process-assets.mjs"
+  },
+  "dependencies": {
+    "simplex-noise": "^4.0.3",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.175.0",
+    "playwright-core": "^1.52.0",
+    "sharp": "^0.34.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

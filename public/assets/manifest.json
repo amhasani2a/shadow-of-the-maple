@@ -1,0 +1,340 @@
+{
+  "generatedAt": "2026-12-02T20:43:44.338Z",
+  "characters": {
+    "player": {
+      "path": "assets/sprites/player.png",
+      "frameWidth": 288,
+      "frameHeight": 256,
+      "frameCount": 8,
+      "atlasWidth": 2304,
+      "atlasHeight": 256,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.95
+      },
+      "frames": {
+        "idle": 0,
+        "run1": 1,
+        "run2": 2,
+        "guard": 3,
+        "slash1": 4,
+        "slash2": 5,
+        "heavy": 6,
+        "hurt": 7
+      },
+      "qa": {
+        "opaqueCount": 103369,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "enemy_ashigaru": {
+      "path": "assets/sprites/enemy_ashigaru.png",
+      "frameWidth": 288,
+      "frameHeight": 256,
+      "frameCount": 4,
+      "atlasWidth": 1152,
+      "atlasHeight": 256,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.95
+      },
+      "frames": {
+        "idle": 0,
+        "walk": 1,
+        "windup": 2,
+        "attack": 3
+      },
+      "qa": {
+        "opaqueCount": 43162,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "enemy_ronin": {
+      "path": "assets/sprites/enemy_ronin.png",
+      "frameWidth": 288,
+      "frameHeight": 256,
+      "frameCount": 4,
+      "atlasWidth": 1152,
+      "atlasHeight": 256,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.95
+      },
+      "frames": {
+        "idle": 0,
+        "walk": 1,
+        "guard": 2,
+        "attack": 3
+      },
+      "qa": {
+        "opaqueCount": 49227,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "enemy_archer": {
+      "path": "assets/sprites/enemy_archer.png",
+      "frameWidth": 288,
+      "frameHeight": 256,
+      "frameCount": 4,
+      "atlasWidth": 1152,
+      "atlasHeight": 256,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.95
+      },
+      "frames": {
+        "idle": 0,
+        "walk": 1,
+        "windup": 2,
+        "attack": 3
+      },
+      "qa": {
+        "opaqueCount": 62149,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "boss_warlord": {
+      "path": "assets/sprites/boss_warlord.png",
+      "frameWidth": 340,
+      "frameHeight": 320,
+      "frameCount": 4,
+      "atlasWidth": 1360,
+      "atlasHeight": 320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.95
+      },
+      "frames": {
+        "idle": 0,
+        "walk": 1,
+        "windup": 2,
+        "attack": 3
+      },
+      "qa": {
+        "opaqueCount": 66586,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    }
+  },
+  "props": {
+    "maple_tree": {
+      "path": "assets/props/maple_tree.png",
+      "width": 384,
+      "height": 384,
+      "aspect": 0.936,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 51292,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "bamboo_cluster": {
+      "path": "assets/props/bamboo_cluster.png",
+      "width": 384,
+      "height": 384,
+      "aspect": 0.789,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 34824,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "burnt_tree": {
+      "path": "assets/props/burnt_tree.png",
+      "width": 384,
+      "height": 384,
+      "aspect": 0.873,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 23911,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "mountain_pine": {
+      "path": "assets/props/mountain_pine.png",
+      "width": 384,
+      "height": 384,
+      "aspect": 1.053,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 45737,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "torii_gate": {
+      "path": "assets/props/torii_gate.png",
+      "width": 420,
+      "height": 420,
+      "aspect": 1.082,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 47371,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "rest_shrine": {
+      "path": "assets/props/rest_shrine.png",
+      "width": 384,
+      "height": 384,
+      "aspect": 0.935,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 72410,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "ruined_house": {
+      "path": "assets/props/ruined_house.png",
+      "width": 420,
+      "height": 420,
+      "aspect": 1.109,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 99717,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "stone_lantern": {
+      "path": "assets/props/stone_lantern.png",
+      "width": 320,
+      "height": 320,
+      "aspect": 0.567,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 21382,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "scroll_chest": {
+      "path": "assets/props/scroll_chest.png",
+      "width": 256,
+      "height": 256,
+      "aspect": 1.214,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 40836,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "camp_banner": {
+      "path": "assets/props/camp_banner.png",
+      "width": 320,
+      "height": 320,
+      "aspect": 0.573,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 30755,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "mossy_boulder": {
+      "path": "assets/props/mossy_boulder.png",
+      "width": 320,
+      "height": 320,
+      "aspect": 1.295,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 51910,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    },
+    "battlefield_relic": {
+      "path": "assets/props/battlefield_relic.png",
+      "width": 320,
+      "height": 320,
+      "aspect": 0.833,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.97
+      },
+      "qa": {
+        "opaqueCount": 24749,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    }
+  },
+  "textures": {
+    "bamboo": {
+      "path": "assets/textures/ground_bamboo.png",
+      "width": 512,
+      "height": 512
+    },
+    "maple": {
+      "path": "assets/textures/ground_maple.png",
+      "width": 512,
+      "height": 512
+    },
+    "village": {
+      "path": "assets/textures/ground_village.png",
+      "width": 512,
+      "height": 512
+    },
+    "shrine": {
+      "path": "assets/textures/ground_shrine.png",
+      "width": 512,
+      "height": 512
+    }
+  },
+  "ui": {
+    "crest": {
+      "path": "assets/ui/crest.png",
+      "width": 256,
+      "height": 256,
+      "qa": {
+        "opaqueCount": 40429,
+        "magentaCount": 0,
+        "leakPct": 0
+      }
+    }
+  }
+}

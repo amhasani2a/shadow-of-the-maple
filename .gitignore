@@ -1,0 +1,10 @@
+node_modules/
+dist/
+raw-assets/
+test-screenshots/
+.agents/
+pnpm-lock.yaml
+skills-lock.json
+*.log
+.DS_Store
+Thumbs.db
