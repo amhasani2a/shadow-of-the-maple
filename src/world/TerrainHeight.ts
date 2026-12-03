@@ -6,6 +6,8 @@ import {
   CHESTS,
   createSeededRandom,
   getBiomeAt,
+  getRiverCenterX,
+  getRiverCenterZ,
   SHRINES,
   WORLD_SEED,
 } from './WorldConfig';
@@ -14,17 +16,12 @@ const elevNoise1 = createNoise2D(createSeededRandom(WORLD_SEED + 101));
 const elevNoise2 = createNoise2D(createSeededRandom(WORLD_SEED + 202));
 
 /**
- * Signed distance to valley stream axes (forms a scenic cross-valley river bed spanned by wooden bridges)
+ * Signed river channel depth mask using exact shared meandering centerlines
  */
 export function getRiverMask(x: number, z: number): number {
-  const meanderZ = Math.sin(x * 0.032) * 5.2;
-  const distEW = Math.abs(z - (-12 + meanderZ));
-
-  const meanderX = Math.cos(z * 0.028) * 5.0;
-  const distNS = Math.abs(x - (14 + meanderX));
-
+  const distEW = Math.abs(z - getRiverCenterZ(x));
+  const distNS = Math.abs(x - getRiverCenterX(z));
   const d = Math.min(distEW, distNS);
-  // Don't cut through Boss Arena or Shrine flat zones
   if (Math.hypot(x - BOSS_ARENA.x, z - BOSS_ARENA.z) < 42) return 0;
   if (d >= 7.5) return 0;
   const t = 1 - d / 7.5;
@@ -32,7 +29,7 @@ export function getRiverMask(x: number, z: number): number {
 }
 
 /**
- * Checks if (x, z) is standing on one of the 3D wooden Japanese arched bridges
+ * Returns bridge deck height smoothly meeting both riverbanks if standing on a bridge
  */
 export function getBridgeDeckHeight(x: number, z: number): number | null {
   for (const b of BRIDGES) {
@@ -42,41 +39,32 @@ export function getBridgeDeckHeight(x: number, z: number): number | null {
     const sin = Math.sin(-b.rotationY);
     const lx = dx * cos - dz * sin;
     const lz = dx * sin + dz * cos;
-    if (Math.abs(lx) <= b.width * 0.54 && Math.abs(lz) <= b.length * 0.52) {
-      const archT = Math.cos((lz / (b.length * 0.52)) * (Math.PI * 0.5));
-      return 0.65 + archT * 1.45;
+    if (Math.abs(lx) <= b.width * 0.54 && Math.abs(lz) <= b.length * 0.53) {
+      const archT = Math.cos((lz / (b.length * 0.53)) * (Math.PI * 0.5));
+      return 0.92 + archT * 1.55;
     }
   }
   return null;
 }
 
 /**
- * Deterministic heightmap elevation at any world (x, z).
- * Smoothly levels out Shrines, Enemy Camps, Chests, and the Boss Keep Terrace for clean HD-2D combat!
+ * Ground terrain height (WITHOUT bridge deck) — used for continuous seamless chunk mesh vertices & normals!
  */
-export function getTerrainHeight(x: number, z: number): number {
-  const bridgeH = getBridgeDeckHeight(x, z);
-  if (bridgeH !== null) return bridgeH;
-
-  // Base undulating hills via 2-octave simplex noise
+export function getGroundMeshHeight(x: number, z: number): number {
   let h =
     elevNoise1(x * 0.011, z * 0.011) * 2.4 +
     elevNoise2(x * 0.034, z * 0.034) * 0.65;
 
-  // Mountain Shrine & Keep rises majestically to the North-East!
   const keepDist = Math.hypot(x - BOSS_ARENA.x, z - BOSS_ARENA.z);
   const keepBoost = Math.max(0, 1 - keepDist / 95);
   h += keepBoost * keepBoost * 5.2;
 
-  // Smoothly flatten Boss Arena terrace at a crisp elevated plateau
   if (keepDist < 34) {
     const flatT = Math.max(0, Math.min(1, (34 - keepDist) / 10));
     const smooth = flatT * flatT * (3 - 2 * flatT);
-    h = h * (1 - smooth) + 5.6 * smooth;
-    return h;
+    return h * (1 - smooth) + 5.6 * smooth;
   }
 
-  // Smoothly flatten around Shrines & Camps so combat arenas feel fair & readable
   for (const s of SHRINES) {
     const d = Math.hypot(x - s.x, z - s.z);
     if (d < 16) {
@@ -105,18 +93,55 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // Carve scenic river channel
+  // Smooth bridge bank approach aprons so bridge ends NEVER float above banks!
+  for (const b of BRIDGES) {
+    const dx = x - b.x;
+    const dz = z - b.z;
+    const cos = Math.cos(-b.rotationY);
+    const sin = Math.sin(-b.rotationY);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    const absZ = Math.abs(lz);
+    if (Math.abs(lx) < b.width * 0.9 && absZ >= b.length * 0.42 && absZ <= b.length * 0.82) {
+      const t = 1 - Math.abs(absZ - b.length * 0.56) / (b.length * 0.26);
+      const sm = Math.max(0, Math.min(1, t));
+      h = h * (1 - sm) + 0.68 * sm;
+    }
+  }
+
   const river = getRiverMask(x, z);
   if (river > 0.01) {
-    h = h * (1 - river) + (-1.35) * river;
+    h = h * (1 - river) + (-1.45) * river;
   }
 
   return h;
 }
 
 /**
- * Returns acoustic ground surface for procedural footstep SFX!
+ * Walkable elevation (includes arched 3D bridge decks!)
  */
+export function getTerrainHeight(x: number, z: number): number {
+  const bridgeH = getBridgeDeckHeight(x, z);
+  if (bridgeH !== null) return bridgeH;
+  return getGroundMeshHeight(x, z);
+}
+
+/**
+ * Continuous analytical central-difference terrain normal (eliminates chunk seam lighting breaks!)
+ */
+export function getGroundNormal(x: number, z: number): [number, number, number] {
+  const eps = 0.65;
+  const hL = getGroundMeshHeight(x - eps, z);
+  const hR = getGroundMeshHeight(x + eps, z);
+  const hD = getGroundMeshHeight(x, z - eps);
+  const hU = getGroundMeshHeight(x, z + eps);
+  const nx = hL - hR;
+  const ny = 2 * eps;
+  const nz = hD - hU;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  return [nx / len, ny / len, nz / len];
+}
+
 export function getFootstepSurface(x: number, z: number): 'dirt' | 'wood' | 'stone' {
   if (getBridgeDeckHeight(x, z) !== null) return 'wood';
   const biome = getBiomeAt(x, z);
@@ -124,10 +149,7 @@ export function getFootstepSurface(x: number, z: number): 'dirt' | 'wood' | 'sto
   return 'dirt';
 }
 
-/**
- * Checks if position is deep impassable river water (outside bridges)
- */
 export function isDeepWater(x: number, z: number): boolean {
   if (getBridgeDeckHeight(x, z) !== null) return false;
-  return getRiverMask(x, z) > 0.62;
+  return getRiverMask(x, z) > 0.58;
 }

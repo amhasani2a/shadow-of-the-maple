@@ -7,6 +7,9 @@ import {
   BRIDGES,
   CAMPS,
   CHESTS,
+  getBiomeAt,
+  getRiverCenterX,
+  getRiverCenterZ,
   SHRINES,
   WORLD_HALF_EXTENT,
 } from '../world/WorldConfig';
@@ -16,6 +19,7 @@ export interface HudCallbacks {
   onContinue: () => void;
   onResume: () => void;
   onReturnShrine: () => void;
+  onUpgradeBlade: () => void;
   onResetSave: () => void;
   onRespawn: () => void;
   onToggleLang: () => void;
@@ -28,9 +32,20 @@ export interface HudCallbacks {
   onInteractTap: () => void;
 }
 
+const BIOME_MAP_COLORS: Record<BiomeId, [number, number, number]> = {
+  bamboo: [36, 56, 44],
+  village: [58, 39, 32],
+  maple: [74, 36, 30],
+  shrine: [34, 44, 62],
+};
+
 /**
- * Bilingual (Persian RTL / English LTR) Sumi-e Game HUD, Live Canvas Minimap,
- * Interactive Fast-Travel World Map, Title/Pause/Death/Victory Screens.
+ * Bilingual (Persian RTL / English LTR) Sumi-e Game HUD:
+ *  - Throttled DOM writes (zero redundant layout thrashing!)
+ *  - Pre-baked exact curved-river & biome terrain map canvas (fixes Critique §5!)
+ *  - Stealth-respecting Minimap (15Hz redraw; hides unalerted patrolling enemies!)
+ *  - Cinematic Execution Letterbox bars + dramatic Kanji 「斬」 stamp
+ *  - Sen currency, Kunai count, 2-click Reset Save confirmation & Shrine Blade Upgrade
  */
 export class HudUI {
   private lang: Lang;
@@ -43,6 +58,8 @@ export class HudUI {
   private postFill!: HTMLElement;
   private gourdPips!: HTMLElement;
   private stancePill!: HTMLElement;
+  private senValEl!: HTMLElement;
+  private kunaiValEl!: HTMLElement;
   private fpsBadge!: HTMLElement;
 
   private biomeBanner!: HTMLElement;
@@ -59,6 +76,9 @@ export class HudUI {
   private calloutEl!: HTMLElement;
   private calloutTimer = 0;
 
+  private execCinemaEl!: HTMLElement;
+  private execCinemaTimer = 0;
+
   private promptEl!: HTMLElement;
 
   private titleOverlay!: HTMLElement;
@@ -73,8 +93,31 @@ export class HudUI {
   private worldmapCanvas!: HTMLCanvasElement;
   private worldmapCtx!: CanvasRenderingContext2D;
 
+  // Pre-rendered accurate world terrain + curved rivers bitmap (blitted in O(1)!)
+  private readonly terrainMapCanvas: HTMLCanvasElement;
+
   private currentSave!: SaveData;
   private mapOpen = false;
+  private resetConfirmArmed = false;
+
+  // Throttling & DOM write cache (Fixes Critique §4!)
+  private minimapTimer = 0;
+  private lastHpStr = '';
+  private lastHpPct = '';
+  private lastStamPct = '';
+  private lastPostPct = '';
+  private lastGourds = -1;
+  private lastMaxGourds = -1;
+  private lastStance = '';
+  private lastSen = -1;
+  private lastKunai = -1;
+  private lastFps = -1;
+  private lastBossActive = false;
+  private lastBossHpPct = '';
+  private lastBossPostPct = '';
+  private lastBossPhase = '';
+  private lastPromptText: string | null = null;
+  private lastPromptDanger = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -86,8 +129,67 @@ export class HudUI {
     this.lang = saveData.lang;
     this.t = I18N[this.lang];
     this.currentSave = saveData;
+    this.terrainMapCanvas = this.bakeAccurateTerrainMap();
     this.applyDirection();
     this.renderShell();
+  }
+
+  /**
+   * Pre-renders exact biome boundaries and true meandering river centerlines once at startup!
+   */
+  private bakeAccurateTerrainMap(): HTMLCanvasElement {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+
+    const span = WORLD_HALF_EXTENT * 2;
+    for (let py = 0; py < size; py++) {
+      const wz = (py / size) * span - WORLD_HALF_EXTENT;
+      const riverX = getRiverCenterX(wz);
+      for (let px = 0; px < size; px++) {
+        const wx = (px / size) * span - WORLD_HALF_EXTENT;
+        const riverZ = getRiverCenterZ(wx);
+
+        const dRiver = Math.min(Math.abs(wx - riverX), Math.abs(wz - riverZ));
+        const idx = (py * size + px) * 4;
+
+        if (dRiver < 5.6) {
+          // True curved river channel
+          data[idx] = 52;
+          data[idx + 1] = 108;
+          data[idx + 2] = 128;
+          data[idx + 3] = 255;
+        } else {
+          const biome = getBiomeAt(wx, wz);
+          const col = BIOME_MAP_COLORS[biome];
+          const bankShade = dRiver < 8.5 ? 0.85 : 1.0;
+          data[idx] = Math.round(col[0] * bankShade);
+          data[idx + 1] = Math.round(col[1] * bankShade);
+          data[idx + 2] = Math.round(col[2] * bankShade);
+          data[idx + 3] = 255;
+        }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+
+    // Draw exact bridge crossings right onto baked terrain!
+    ctx.fillStyle = '#d49a52';
+    for (const b of BRIDGES) {
+      const bx = ((b.x + WORLD_HALF_EXTENT) / span) * size;
+      const by = ((b.z + WORLD_HALF_EXTENT) / span) * size;
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(-b.rotationY);
+      ctx.fillRect(-5, -9, 10, 18);
+      ctx.restore();
+    }
+
+    return c;
   }
 
   private applyDirection(): void {
@@ -99,6 +201,7 @@ export class HudUI {
     this.lang = lang;
     this.t = I18N[lang];
     this.currentSave = saveData;
+    this.resetConfirmArmed = false;
     this.applyDirection();
     const wasTitle = this.titleOverlay?.classList.contains('active');
     const wasPause = this.pauseOverlay?.classList.contains('active');
@@ -107,6 +210,7 @@ export class HudUI {
     const wasVictory = this.victoryOverlay?.classList.contains('active');
     const wasHudHidden = this.hudLayer?.classList.contains('hidden');
 
+    this.invalidateDomCaches();
     this.renderShell();
 
     if (wasTitle) this.titleOverlay.classList.add('active');
@@ -120,11 +224,36 @@ export class HudUI {
     if (!wasHudHidden) this.hudLayer.classList.remove('hidden');
   }
 
+  private invalidateDomCaches(): void {
+    this.lastHpStr = '';
+    this.lastHpPct = '';
+    this.lastStamPct = '';
+    this.lastPostPct = '';
+    this.lastGourds = -1;
+    this.lastMaxGourds = -1;
+    this.lastStance = '';
+    this.lastSen = -1;
+    this.lastKunai = -1;
+    this.lastFps = -1;
+    this.lastBossActive = false;
+    this.lastBossHpPct = '';
+    this.lastBossPostPct = '';
+    this.lastBossPhase = '';
+    this.lastPromptText = null;
+  }
+
   private renderShell(): void {
     const t = this.t;
     const s = this.currentSave;
 
     this.root.innerHTML = `
+      <!-- CINEMATIC EXECUTION LETTERBOX & KANJI 「斬」 STAMP -->
+      <div class="exec-cinema" id="exec-cinema">
+        <div class="cinema-bar top"></div>
+        <div class="exec-kanji">斬</div>
+        <div class="cinema-bar bottom"></div>
+      </div>
+
       <!-- LIVE GAMEPLAY HUD -->
       <div class="hud-layer hidden" id="hud-layer">
         <div class="hud-topbar">
@@ -145,6 +274,10 @@ export class HudUI {
               <div class="gourd-badge">
                 <span class="gourd-txt">${t.gourd}</span>
                 <div class="gourd-pips" id="hud-gourds"></div>
+              </div>
+              <div class="resource-pills">
+                <span class="res-pill kunai" title="${t.kunaiLabel}">✧ <b id="hud-kunai">6</b></span>
+                <span class="res-pill sen" title="${t.senLabel}">◈ <b id="hud-sen">0</b></span>
               </div>
               <div class="stance-pill wind" id="hud-stance">${t.stances.wind.name}</div>
             </div>
@@ -183,12 +316,13 @@ export class HudUI {
 
         <div class="controls-ribbon">
           <span><b>WASD</b> ${this.lang === 'fa' ? 'حرکت' : 'Move'}</span>
-          <span><b>LMB/J</b> ${this.lang === 'fa' ? 'ضربه' : 'Slash'}</span>
+          <span><b>LMB</b> ${this.lang === 'fa' ? 'ضربه' : 'Slash'}</span>
           <span><b>K</b> ${this.lang === 'fa' ? 'سنگین' : 'Heavy'}</span>
-          <span><b>RMB/L</b> ${this.lang === 'fa' ? 'پَری دقیق' : 'Parry'}</span>
-          <span><b>Space</b> ${this.lang === 'fa' ? 'جاخالی' : 'Dodge'}</span>
-          <span><b>E</b> ${this.lang === 'fa' ? 'تعامل/تمام‌کننده' : 'Interact/Execute'}</span>
-          <span><b>Tab</b> ${this.lang === 'fa' ? 'حالت' : 'Stance'}</span>
+          <span><b>RMB</b> ${this.lang === 'fa' ? 'پَری' : 'Parry'}</span>
+          <span><b>Space</b> ${this.lang === 'fa' ? 'جاخالی/میکیری' : 'Dodge/Mikiri'}</span>
+          <span><b>Q</b> ${this.lang === 'fa' ? 'قفل' : 'Lock'}</span>
+          <span><b>G</b> ${this.lang === 'fa' ? 'کونای' : 'Kunai'}</span>
+          <span><b>E</b> ${this.lang === 'fa' ? 'تعامل/斬' : 'Interact/斬'}</span>
           <span><b>M</b> ${this.lang === 'fa' ? 'نقشه' : 'Map'}</span>
         </div>
       </div>
@@ -217,8 +351,8 @@ export class HudUI {
           <h2 class="modal-heading">${t.controlsBtn}</h2>
           <p class="mobile-ctrl-note">${
             this.lang === 'fa'
-              ? '📱 در موبایل: با جوی‌استیک سمت چپ حرکت کنید (کشیدن تا لبه = دویدن) و با دکمه‌های سمت راست ضربه، پَری دقیق و جاخالی بزنید.'
-              : '📱 Mobile: Drag the left analog joystick to move (pull to outer rim to sprint) and use the right action buttons for Slash, Parry, Heavy, and Dodge.'
+              ? '📱 موبایل: جوی‌استیک چپ برای حرکت و دویدن؛ سمت راست برای ضربه، پَری دقیق، قفل هدف (◎)، کونای (✧) و جاخالی/میکیری.'
+              : '📱 Mobile: Drag the left analog joystick to move/sprint; use the right pad for Slash, Parry, Lock-On (◎), Kunai (✧), and Dodge/Mikiri.'
           }</p>
           <div class="controls-grid">
             ${t.controlsList.map((c) => `<div class="ctrl-item"><span>${c.action}</span><span class="ctrl-key">${c.key}</span></div>`).join('')}
@@ -245,6 +379,7 @@ export class HudUI {
           </div>
           <div class="btn-stack">
             <button class="btn primary" id="btn-resume" type="button">${t.resume}</button>
+            <button class="btn gold-btn" id="btn-upgrade-blade" type="button">${t.shrineUpgradeBtn} — ◈ ${s.sen}</button>
             <div class="btn-row">
               <button class="btn" id="btn-pause-controls" type="button">${t.controlsBtn}</button>
               <button class="btn" id="btn-pause-lang" type="button">${t.langToggle}</button>
@@ -304,6 +439,7 @@ export class HudUI {
     `;
 
     // Bind DOM references
+    this.execCinemaEl = this.root.querySelector('#exec-cinema')!;
     this.hudLayer = this.root.querySelector('#hud-layer')!;
     this.hpFill = this.root.querySelector('#hud-hp-fill')!;
     this.hpText = this.root.querySelector('#hud-hp-txt')!;
@@ -311,6 +447,8 @@ export class HudUI {
     this.postFill = this.root.querySelector('#hud-post-fill')!;
     this.gourdPips = this.root.querySelector('#hud-gourds')!;
     this.stancePill = this.root.querySelector('#hud-stance')!;
+    this.senValEl = this.root.querySelector('#hud-sen')!;
+    this.kunaiValEl = this.root.querySelector('#hud-kunai')!;
     this.fpsBadge = this.root.querySelector('#hud-fps')!;
 
     this.biomeBanner = this.root.querySelector('#biome-banner')!;
@@ -346,7 +484,21 @@ export class HudUI {
     this.root.querySelector('#btn-continue')?.addEventListener('click', () => this.cb.onContinue());
     this.root.querySelector('#btn-resume')?.addEventListener('click', () => this.cb.onResume());
     this.root.querySelector('#btn-return-shrine')?.addEventListener('click', () => this.cb.onReturnShrine());
-    this.root.querySelector('#btn-reset-save')?.addEventListener('click', () => this.cb.onResetSave());
+    this.root.querySelector('#btn-upgrade-blade')?.addEventListener('click', () => this.cb.onUpgradeBlade());
+
+    // Two-click confirmation on Reset Save so nobody accidentally wipes their entire playthrough!
+    const resetBtn = this.root.querySelector<HTMLButtonElement>('#btn-reset-save');
+    resetBtn?.addEventListener('click', () => {
+      if (!this.resetConfirmArmed) {
+        this.resetConfirmArmed = true;
+        resetBtn.textContent = this.t.resetConfirm;
+        resetBtn.classList.add('armed');
+        return;
+      }
+      this.resetConfirmArmed = false;
+      this.cb.onResetSave();
+    });
+
     this.root.querySelector('#btn-respawn')?.addEventListener('click', () => this.cb.onRespawn());
     this.root.querySelector('#btn-victory-continue')?.addEventListener('click', () => {
       this.victoryOverlay.classList.remove('active');
@@ -386,7 +538,7 @@ export class HudUI {
       this.cb.onToggleMusic();
     });
 
-    // Fast-travel click detection on World Map Shrines!
+    // Fast-travel click detection on World Map Shrines
     this.worldmapCanvas.addEventListener('click', (e) => {
       const rect = this.worldmapCanvas.getBoundingClientRect();
       const px = ((e.clientX - rect.left) / rect.width) * this.worldmapCanvas.width;
@@ -397,7 +549,7 @@ export class HudUI {
         if (!this.currentSave.discoveredShrines.includes(s.id)) continue;
         const sx = ((s.x + WORLD_HALF_EXTENT) / (WORLD_HALF_EXTENT * 2)) * w;
         const sy = ((s.z + WORLD_HALF_EXTENT) / (WORLD_HALF_EXTENT * 2)) * w;
-        if (Math.hypot(px - sx, py - sy) < 22) {
+        if (Math.hypot(px - sx, py - sy) < 24) {
           this.cb.onFastTravel(s.id);
           return;
         }
@@ -413,20 +565,39 @@ export class HudUI {
     this.controlsOverlay.classList.remove('active');
     this.hudLayer.classList.remove('hidden');
     this.mapOpen = false;
+    this.resetConfirmArmed = false;
   }
 
   public setPauseOpen(open: boolean, saveData: SaveData): void {
     this.currentSave = saveData;
+    this.resetConfirmArmed = false;
     this.pauseOverlay.classList.toggle('active', open);
+
+    const resetBtn = this.root.querySelector<HTMLButtonElement>('#btn-reset-save');
+    if (resetBtn) {
+      resetBtn.textContent = this.t.resetSave;
+      resetBtn.classList.remove('armed');
+    }
+
     const musicBtn = this.root.querySelector('#btn-toggle-music');
     if (musicBtn) {
       musicBtn.textContent = saveData.settings.musicEnabled ? this.t.settings.on : this.t.settings.off;
+    }
+
+    const upgBtn = this.root.querySelector<HTMLButtonElement>('#btn-upgrade-blade');
+    if (upgBtn) {
+      upgBtn.textContent = `${this.t.shrineUpgradeBtn} — ◈ ${saveData.sen}`;
+      upgBtn.disabled = saveData.sen < 100;
     }
   }
 
   public setMapOpen(open: boolean): void {
     this.mapOpen = open;
     this.mapOverlay.classList.toggle('active', open);
+    if (open) {
+      // Force immediate fresh draw on open
+      this.minimapTimer = 1;
+    }
   }
 
   public showDeathScreen(): void {
@@ -447,7 +618,13 @@ export class HudUI {
     this.victoryOverlay.classList.add('active');
   }
 
+  public triggerExecutionCinema(): void {
+    this.execCinemaEl.classList.add('active');
+    this.execCinemaTimer = 0.62;
+  }
+
   public showBiomeBanner(biome: BiomeId): void {
+    if (this.lastBossActive) return;
     const info = this.t.biomes[biome];
     this.biomeTitle.textContent = info.name;
     this.biomeSub.textContent = info.sub;
@@ -462,6 +639,9 @@ export class HudUI {
   }
 
   public setInteractPrompt(text: string | null, danger = false): void {
+    if (text === this.lastPromptText && danger === this.lastPromptDanger) return;
+    this.lastPromptText = text;
+    this.lastPromptDanger = danger;
     if (!text) {
       this.promptEl.classList.remove('visible');
       return;
@@ -480,6 +660,11 @@ export class HudUI {
   ): void {
     this.currentSave = saveData;
 
+    if (this.execCinemaTimer > 0) {
+      this.execCinemaTimer -= rawDt;
+      if (this.execCinemaTimer <= 0) this.execCinemaEl.classList.remove('active');
+    }
+
     if (this.biomeBannerTimer > 0) {
       this.biomeBannerTimer -= rawDt;
       if (this.biomeBannerTimer <= 0) this.biomeBanner.classList.remove('visible');
@@ -490,54 +675,110 @@ export class HudUI {
       if (this.calloutTimer <= 0) this.calloutEl.classList.remove('visible');
     }
 
-    // Update Player Bars
-    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
-    const stamPct = Math.max(0, Math.min(100, (player.stamina / player.maxStamina) * 100));
-    const postPct = Math.max(0, Math.min(100, (player.posture / player.maxPosture) * 100));
+    // Dirty-checked Player Bars (zero unnecessary DOM writes!)
+    const hpPct = `${Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100)).toFixed(1)}%`;
+    const hpStr = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+    const stamPct = `${Math.max(0, Math.min(100, (player.stamina / player.maxStamina) * 100)).toFixed(1)}%`;
+    const postPct = `${Math.max(0, Math.min(100, (player.posture / player.maxPosture) * 100)).toFixed(1)}%`;
 
-    this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
-    this.hpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
-    this.stamFill.style.width = `${stamPct.toFixed(1)}%`;
-    this.postFill.style.width = `${postPct.toFixed(1)}%`;
-
-    // Update Gourd pips
-    if (this.gourdPips.childElementCount !== player.maxGourds) {
-      this.gourdPips.innerHTML = Array.from({ length: player.maxGourds }, () => '<span class="gourd-pip"></span>').join('');
+    if (hpPct !== this.lastHpPct) {
+      this.lastHpPct = hpPct;
+      this.hpFill.style.width = hpPct;
     }
-    Array.from(this.gourdPips.children).forEach((el, idx) => {
-      el.classList.toggle('empty', idx >= player.gourds);
-    });
+    if (hpStr !== this.lastHpStr) {
+      this.lastHpStr = hpStr;
+      this.hpText.textContent = hpStr;
+    }
+    if (stamPct !== this.lastStamPct) {
+      this.lastStamPct = stamPct;
+      this.stamFill.style.width = stamPct;
+    }
+    if (postPct !== this.lastPostPct) {
+      this.lastPostPct = postPct;
+      this.postFill.style.width = postPct;
+    }
+
+    // Gourd pips
+    if (player.maxGourds !== this.lastMaxGourds || player.gourds !== this.lastGourds) {
+      if (player.maxGourds !== this.lastMaxGourds) {
+        this.lastMaxGourds = player.maxGourds;
+        this.gourdPips.innerHTML = Array.from({ length: player.maxGourds }, () => '<span class="gourd-pip"></span>').join('');
+      }
+      this.lastGourds = player.gourds;
+      Array.from(this.gourdPips.children).forEach((el, idx) => {
+        el.classList.toggle('empty', idx >= player.gourds);
+      });
+    }
+
+    // Sen & Kunai counters
+    if (saveData.sen !== this.lastSen) {
+      this.lastSen = saveData.sen;
+      this.senValEl.textContent = String(saveData.sen);
+    }
+    if (player.kunai !== this.lastKunai) {
+      this.lastKunai = player.kunai;
+      this.kunaiValEl.textContent = String(player.kunai);
+    }
 
     // Stance badge
-    const stanceInfo = this.t.stances[player.stance];
-    this.stancePill.textContent = stanceInfo.name;
-    this.stancePill.className = `stance-pill ${player.stance}`;
+    if (player.stance !== this.lastStance) {
+      this.lastStance = player.stance;
+      this.stancePill.textContent = this.t.stances[player.stance].name;
+      this.stancePill.className = `stance-pill ${player.stance}`;
+    }
 
     // FPS badge
-    this.fpsBadge.textContent = `${fps} FPS`;
+    if (fps !== this.lastFps) {
+      this.lastFps = fps;
+      this.fpsBadge.textContent = `${fps} FPS`;
+    }
 
-    // Boss / Mini-Boss Bar (suppress overlapping biome banner while boss bar is displayed)
-    if (activeBoss && activeBoss.isAlive()) {
-      this.bossWrap.classList.add('active');
-      this.biomeBanner.classList.remove('visible');
-      this.bossNameEl.textContent = this.lang === 'fa' ? activeBoss.titleFa || this.t.bossName : activeBoss.titleEn || this.t.bossName;
-      this.bossPhaseEl.textContent = activeBoss.isBoss
-        ? activeBoss.phase === 2
+    // Boss / Mini-Boss Bar (supports 3-phase Lord Kurogane!)
+    const bossOn = Boolean(activeBoss && activeBoss.isAlive());
+    if (bossOn !== this.lastBossActive) {
+      this.lastBossActive = bossOn;
+      this.bossWrap.classList.toggle('active', bossOn);
+      if (bossOn) this.biomeBanner.classList.remove('visible');
+    }
+    if (bossOn && activeBoss) {
+      const nameStr = this.lang === 'fa' ? activeBoss.titleFa || this.t.bossName : activeBoss.titleEn || this.t.bossName;
+      if (this.bossNameEl.textContent !== nameStr) this.bossNameEl.textContent = nameStr;
+
+      const phaseStr = activeBoss.isBoss
+        ? activeBoss.phase === 3
+          ? 'PHASE III ⚡'
+          : activeBoss.phase === 2
           ? 'PHASE II'
           : 'PHASE I'
         : this.lang === 'fa'
         ? 'مینی‌باس'
         : 'MINI-BOSS';
-      this.bossHpFill.style.width = `${Math.max(0, (activeBoss.hp / activeBoss.maxHp) * 100).toFixed(1)}%`;
-      this.bossPostFill.style.width = `${Math.max(0, (activeBoss.posture / activeBoss.maxPosture) * 100).toFixed(1)}%`;
-    } else {
-      this.bossWrap.classList.remove('active');
+
+      if (phaseStr !== this.lastBossPhase) {
+        this.lastBossPhase = phaseStr;
+        this.bossPhaseEl.textContent = phaseStr;
+      }
+
+      const bHp = `${Math.max(0, (activeBoss.hp / activeBoss.maxHp) * 100).toFixed(1)}%`;
+      const bPost = `${Math.max(0, (activeBoss.posture / activeBoss.maxPosture) * 100).toFixed(1)}%`;
+      if (bHp !== this.lastBossHpPct) {
+        this.lastBossHpPct = bHp;
+        this.bossHpFill.style.width = bHp;
+      }
+      if (bPost !== this.lastBossPostPct) {
+        this.lastBossPostPct = bPost;
+        this.bossPostFill.style.width = bPost;
+      }
     }
 
-    // Draw Minimap (and Full World Map if open)
-    this.drawMinimap(player, enemies, saveData);
-    if (this.mapOpen) {
-      this.drawWorldMap(player, saveData);
+    // Throttle Minimap & World Map Canvas redraws to ~15Hz (huge performance win!)
+    this.minimapTimer += rawDt;
+    if (this.minimapTimer >= 0.066) {
+      this.minimapTimer = 0;
+      this.drawMinimap(player, enemies, saveData);
+      if (this.mapOpen) {
+        this.drawWorldMap(player, saveData);
+      }
     }
   }
 
@@ -546,50 +787,37 @@ export class HudUI {
     const w = this.minimapCanvas.width;
     const cx = w / 2;
     const cy = w / 2;
-    const range = 72; // World units visible around player radius
+    const range = 72;
     const scale = (w * 0.5) / range;
 
     ctx.clearRect(0, 0, w, w);
-    ctx.fillStyle = '#1b1d1a';
+    ctx.fillStyle = '#181a18';
     ctx.fillRect(0, 0, w, w);
 
-    // Draw 4 biome quadrants cleanly relative to player
-    const drawQuad = (wx0: number, wz0: number, wx1: number, wz1: number, color: string) => {
-      const x0 = cx + (wx0 - player.x) * scale;
-      const y0 = cy + (wz0 - player.z) * scale;
-      const x1 = cx + (wx1 - player.x) * scale;
-      const y1 = cy + (wz1 - player.z) * scale;
-      ctx.fillStyle = color;
-      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    };
+    // Blit exact pre-baked curved river & biome terrain map!
+    const mapSize = this.terrainMapCanvas.width;
+    const worldSpan = WORLD_HALF_EXTENT * 2;
+    const pxInTex = ((player.x + WORLD_HALF_EXTENT) / worldSpan) * mapSize;
+    const pzInTex = ((player.z + WORLD_HALF_EXTENT) / worldSpan) * mapSize;
+    const srcHalf = (range / worldSpan) * mapSize;
 
-    drawQuad(-240, -12, 14, 240, '#23362a'); // Bamboo SW
-    drawQuad(14, -12, 240, 240, '#362620'); // Village SE
-    drawQuad(-240, -240, 14, -12, '#45221e'); // Maple NW
-    drawQuad(14, -240, 240, -12, '#222a3a'); // Shrine NE
-
-    // River axes
-    ctx.strokeStyle = 'rgba(56, 114, 134, 0.72)';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(cx + (-220 - player.x) * scale, cy + (-12 - player.z) * scale);
-    ctx.lineTo(cx + (220 - player.x) * scale, cy + (-12 - player.z) * scale);
-    ctx.moveTo(cx + (14 - player.x) * scale, cy + (-220 - player.z) * scale);
-    ctx.lineTo(cx + (14 - player.x) * scale, cy + (220 - player.z) * scale);
-    ctx.stroke();
-
-    // Bridges
-    ctx.fillStyle = '#c48d4e';
-    for (const b of BRIDGES) {
-      const bx = cx + (b.x - player.x) * scale;
-      const by = cy + (b.z - player.z) * scale;
-      ctx.fillRect(bx - 5, by - 5, 10, 10);
-    }
+    ctx.drawImage(
+      this.terrainMapCanvas,
+      pxInTex - srcHalf,
+      pzInTex - srcHalf,
+      srcHalf * 2,
+      srcHalf * 2,
+      0,
+      0,
+      w,
+      w
+    );
 
     // Shrines (gold diamonds)
     for (const s of SHRINES) {
       const sx = cx + (s.x - player.x) * scale;
       const sy = cy + (s.z - player.z) * scale;
+      if (sx < -10 || sx > w + 10 || sy < -10 || sy > w + 10) continue;
       ctx.fillStyle = saveData.discoveredShrines.includes(s.id) ? '#ffd359' : '#96a89c';
       ctx.beginPath();
       ctx.moveTo(sx, sy - 6);
@@ -604,6 +832,7 @@ export class HudUI {
     for (const c of CAMPS) {
       const mx = cx + (c.x - player.x) * scale;
       const my = cy + (c.z - player.z) * scale;
+      if (mx < -12 || mx > w + 12 || my < -12 || my > w + 12) continue;
       const lib = saveData.liberatedCamps.includes(c.id);
       ctx.strokeStyle = lib ? '#5db874' : '#e03224';
       ctx.lineWidth = 2;
@@ -612,12 +841,23 @@ export class HudUI {
       ctx.stroke();
     }
 
+    // Dropped Sen beacon
+    if (saveData.droppedSen && saveData.droppedSen.amount > 0) {
+      const dx = cx + (saveData.droppedSen.x - player.x) * scale;
+      const dy = cy + (saveData.droppedSen.z - player.z) * scale;
+      ctx.fillStyle = '#ffdf64';
+      ctx.beginPath();
+      ctx.arc(dx, dy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Unopened Chests
     ctx.fillStyle = '#f5a742';
     for (const ch of CHESTS) {
       if (saveData.openedChests.includes(ch.id)) continue;
       const mx = cx + (ch.x - player.x) * scale;
       const my = cy + (ch.z - player.z) * scale;
+      if (mx < -8 || mx > w + 8 || my < -8 || my > w + 8) continue;
       ctx.fillRect(mx - 3, my - 3, 6, 6);
     }
 
@@ -634,9 +874,10 @@ export class HudUI {
       ctx.stroke();
     }
 
-    // Living nearby enemies
+    // Stealth-respecting enemy dots: only reveal engaged, alerted, or Boss/Mini-Boss enemies!
     for (const e of enemies) {
       if (!e.isAlive()) continue;
+      if (!e.engaged && e.alertLevel < 0.25 && !e.isBoss && !e.isMiniBoss) continue;
       const ex = cx + (e.x - player.x) * scale;
       const ey = cy + (e.z - player.z) * scale;
       if (Math.hypot(ex - cx, ey - cy) > w * 0.48) continue;
@@ -667,42 +908,22 @@ export class HudUI {
     const toMap = (val: number) => ((val + WORLD_HALF_EXTENT) / (WORLD_HALF_EXTENT * 2)) * w;
 
     ctx.clearRect(0, 0, w, w);
-    ctx.fillStyle = '#191714';
-    ctx.fillRect(0, 0, w, w);
+    ctx.drawImage(this.terrainMapCanvas, 0, 0, w, w);
 
+    // Subtle Fog-of-War dim over unexplored biome quadrants
     const midX = toMap(14);
     const midZ = toMap(-12);
-
-    // 4 Ukiyo-e parchment tinted biome regions
-    ctx.fillStyle = '#25392c';
-    ctx.fillRect(0, midZ, midX, w - midZ);
-    ctx.fillStyle = '#3a261f';
-    ctx.fillRect(midX, midZ, w - midX, w - midZ);
-    ctx.fillStyle = '#4c241e';
-    ctx.fillRect(0, 0, midX, midZ);
-    ctx.fillStyle = '#212b3d';
-    ctx.fillRect(midX, 0, w - midX, midZ);
-
-    // River lines
-    ctx.strokeStyle = 'rgba(68, 134, 156, 0.78)';
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(0, midZ);
-    ctx.lineTo(w, midZ);
-    ctx.moveTo(midX, 0);
-    ctx.lineTo(midX, w);
-    ctx.stroke();
-
-    // Bridges
-    ctx.fillStyle = '#d49a52';
-    for (const b of BRIDGES) {
-      ctx.fillRect(toMap(b.x) - 8, toMap(b.z) - 8, 16, 16);
-    }
+    const explored = saveData.exploredBiomes || ['bamboo'];
+    ctx.fillStyle = 'rgba(12, 11, 12, 0.46)';
+    if (!explored.includes('bamboo')) ctx.fillRect(0, midZ, midX, w - midZ);
+    if (!explored.includes('village')) ctx.fillRect(midX, midZ, w - midX, w - midZ);
+    if (!explored.includes('maple')) ctx.fillRect(0, 0, midX, midZ);
+    if (!explored.includes('shrine')) ctx.fillRect(midX, 0, w - midX, midZ);
 
     // Biome labels
     ctx.font = 'bold 14px Vazirmatn, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(240, 229, 207, 0.72)';
+    ctx.fillStyle = 'rgba(240, 229, 207, 0.85)';
     ctx.fillText(this.t.biomes.bamboo.name, midX * 0.48, w - 26);
     ctx.fillText(this.t.biomes.village.name, midX + (w - midX) * 0.5, w - 26);
     ctx.fillText(this.t.biomes.maple.name, midX * 0.48, 28);
@@ -727,6 +948,19 @@ export class HudUI {
     for (const ch of CHESTS) {
       if (saveData.openedChests.includes(ch.id)) continue;
       ctx.fillRect(toMap(ch.x) - 4.5, toMap(ch.z) - 4.5, 9, 9);
+    }
+
+    // Dropped Sen death site
+    if (saveData.droppedSen && saveData.droppedSen.amount > 0) {
+      const dx = toMap(saveData.droppedSen.x);
+      const dy = toMap(saveData.droppedSen.z);
+      ctx.fillStyle = '#ffe568';
+      ctx.beginPath();
+      ctx.arc(dx, dy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#121010';
+      ctx.lineWidth = 2;
+      ctx.stroke();
     }
 
     // Boss Keep Arena
@@ -762,7 +996,7 @@ export class HudUI {
       ctx.fillText(this.lang === 'fa' ? s.nameFa : s.nameEn, sx, sy + 24);
     }
 
-    // Player position pulse dot
+    // Player position dot
     const px = toMap(player.x);
     const py = toMap(player.z);
     ctx.fillStyle = '#ffffff';

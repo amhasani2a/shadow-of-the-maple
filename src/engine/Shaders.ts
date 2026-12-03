@@ -2,79 +2,62 @@ import * as THREE from 'three';
 import type { BiomeId } from '../types';
 
 /**
- * Creates an HD-2D upright billboard sprite mesh with:
- *  - Dynamic 3D lighting (MeshStandardMaterial)
- *  - Alpha-tested silhouette shadow casting (customDepthMaterial) so samurai & maple trees
- *    cast REAL crisp silhouettes onto the 3D heightmapped terrain!
+ * Custom GLSL Flowing River Water Shader with shimmering ink ripples & warm reflections
  */
-export function createHD2DSpriteMesh(
-  texture: THREE.Texture,
-  width: number,
-  height: number,
-  isCharacter = false
-): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
-  const geo = new THREE.PlaneGeometry(width, height);
-  // Shift geometry upward so local origin (0,0,0) sits right at feet/ground pivot!
-  geo.translate(0, height * 0.48, 0);
+export function createRiverWaterMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uColorDeep: { value: new THREE.Color(0x16323d) },
+      uColorShallow: { value: new THREE.Color(0x2d5e6c) },
+      uFoamColor: { value: new THREE.Color(0xbce0e4) },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColorDeep;
+      uniform vec3 uColorShallow;
+      uniform vec3 uFoamColor;
+      varying vec3 vWorldPos;
 
-  const mat = new THREE.MeshStandardMaterial({
-    map: texture,
-    transparent: false,
-    alphaTest: 0.32,
-    side: THREE.DoubleSide,
-    roughness: isCharacter ? 0.78 : 0.88,
-    metalness: isCharacter ? 0.08 : 0.02,
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        vec2 uv1 = vWorldPos.xz * 0.22 + vec2(uTime * 0.35, -uTime * 0.22);
+        vec2 uv2 = vWorldPos.xz * 0.45 + vec2(-uTime * 0.25, uTime * 0.42);
+        float w = noise(uv1) * 0.6 + noise(uv2) * 0.4;
+        float crest = smoothstep(0.68, 0.86, w);
+        vec3 col = mix(uColorDeep, uColorShallow, smoothstep(0.25, 0.72, w));
+        col = mix(col, uFoamColor, crest * 0.55);
+        gl_FragColor = vec4(col, 0.86);
+      }
+    `,
   });
-
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-
-  // Custom depth material guarantees silhouette-accurate shadows instead of boxy plane shadows!
-  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
-    map: texture,
-    alphaTest: 0.35,
-  });
-
-  return mesh;
 }
 
 /**
- * Clones a character atlas texture so each entity can independently animate UV frame offsets & flip horizontally!
- */
-export function createAnimatedSpriteTexture(
-  baseTexture: THREE.Texture,
-  frameCount: number
-): THREE.Texture {
-  const tex = baseTexture.clone();
-  tex.needsUpdate = true;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.repeat.set(1 / frameCount, 1);
-  tex.offset.set(0, 0);
-  return tex;
-}
-
-export function setSpriteAtlasFrame(
-  tex: THREE.Texture,
-  frameIndex: number,
-  frameCount: number,
-  facingLeft: boolean
-): void {
-  const step = 1 / frameCount;
-  if (facingLeft) {
-    tex.repeat.set(-step, 1);
-    tex.offset.set((frameIndex + 1) * step, 0);
-  } else {
-    tex.repeat.set(step, 1);
-    tex.offset.set(frameIndex * step, 0);
-  }
-}
-
-/**
- * Custom GLSL Sumi-e Blade Slash Arc Mesh
- * Renders a razor-sharp crescent ink & steel-energy arc sweeping through 3D space.
+ * Custom GLSL Sumi-e Blade Slash Arc Mesh (sweeps along 3D katana strikes!)
  */
 export class SlashArcEffect {
   public readonly mesh: THREE.Mesh;
@@ -83,7 +66,7 @@ export class SlashArcEffect {
   private duration = 0.22;
 
   constructor() {
-    const geo = new THREE.RingGeometry(1.1, 3.1, 28, 1, -Math.PI * 0.62, Math.PI * 1.24);
+    const geo = new THREE.RingGeometry(0.95, 2.85, 28, 1, -Math.PI * 0.58, Math.PI * 1.16);
     geo.rotateX(-Math.PI / 2);
 
     this.mat = new THREE.ShaderMaterial({
@@ -109,13 +92,12 @@ export class SlashArcEffect {
         uniform vec3 uColorEdge;
         varying vec2 vUv;
         void main() {
-          // Sweep fade along arc & radial falloff
           float radial = sin(vUv.y * 3.14159265);
           float lead = smoothstep(max(0.0, uProgress - 0.55), uProgress, vUv.x);
           float trail = 1.0 - smoothstep(uProgress, min(1.0, uProgress + 0.12), vUv.x);
           float fadeOut = 1.0 - smoothstep(0.55, 1.0, uProgress);
-          float alpha = radial * lead * trail * fadeOut * 0.95;
-          vec3 col = mix(uColorEdge, uColorCore, pow(radial, 1.5));
+          float alpha = radial * lead * trail * fadeOut * 0.96;
+          vec3 col = mix(uColorEdge, uColorCore, pow(radial, 1.4));
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -136,7 +118,7 @@ export class SlashArcEffect {
     duration = 0.22,
     tilt = 0.14
   ): void {
-    this.mesh.position.set(x, y + 1.25, z);
+    this.mesh.position.set(x, y + 1.15, z);
     this.mesh.rotation.set(tilt, yaw, (Math.random() - 0.5) * 0.25);
     this.mesh.scale.setScalar(scale);
     this.mat.uniforms.uColorCore.value.setHex(coreHex);
@@ -161,44 +143,43 @@ export class SlashArcEffect {
 interface BiomeAtmosphere {
   fogColor: THREE.Color;
   fogDensity: number;
-  skyTop: THREE.Color;
   ambientColor: THREE.Color;
   sunTint: THREE.Color;
 }
 
 const BIOME_ATMOS: Record<BiomeId, BiomeAtmosphere> = {
   bamboo: {
-    fogColor: new THREE.Color(0x283a36),
-    fogDensity: 0.0155,
-    skyTop: new THREE.Color(0x1b2b29),
-    ambientColor: new THREE.Color(0x88b09a),
-    sunTint: new THREE.Color(0xffe7bc),
+    fogColor: new THREE.Color(0x283c36),
+    fogDensity: 0.014,
+    ambientColor: new THREE.Color(0x96bca6),
+    sunTint: new THREE.Color(0xffe9c2),
   },
   village: {
-    fogColor: new THREE.Color(0x3a261f),
-    fogDensity: 0.0175,
-    skyTop: new THREE.Color(0x241714),
-    ambientColor: new THREE.Color(0xb87e62),
-    sunTint: new THREE.Color(0xffa768),
+    fogColor: new THREE.Color(0x3f2a22),
+    fogDensity: 0.0155,
+    ambientColor: new THREE.Color(0xc28a6c),
+    sunTint: new THREE.Color(0xffb278),
   },
   maple: {
-    fogColor: new THREE.Color(0x472824),
-    fogDensity: 0.014,
-    skyTop: new THREE.Color(0x301b1b),
-    ambientColor: new THREE.Color(0xd1947c),
-    sunTint: new THREE.Color(0xffc082),
+    fogColor: new THREE.Color(0x4b2a24),
+    fogDensity: 0.013,
+    ambientColor: new THREE.Color(0xd99c82),
+    sunTint: new THREE.Color(0xffc688),
   },
   shrine: {
-    fogColor: new THREE.Color(0x202738),
-    fogDensity: 0.015,
-    skyTop: new THREE.Color(0x131926),
-    ambientColor: new THREE.Color(0x8ca2c4),
-    sunTint: new THREE.Color(0xdce8ff),
+    fogColor: new THREE.Color(0x222c3f),
+    fogDensity: 0.0135,
+    ambientColor: new THREE.Color(0x96aed0),
+    sunTint: new THREE.Color(0xe0ecff),
   },
 };
 
 /**
- * Dynamic Day-Night Cycle + Biome-Adaptive Distance Fog & Shadow Sun Rig
+ * Dynamic Day-Night Atmosphere with:
+ *  - Zero per-frame Color allocations (reuses scratch Colors -> zero GC!)
+ *  - Shadow-map texel snapping (eliminates shadow edge shimmer as player moves!)
+ *  - Lightning flash support during Boss Phase 3 storm!
+ *  - Serene 600s cycle so lighting mood evolves naturally
  */
 export class AtmosphereController {
   public readonly sunLight: THREE.DirectionalLight;
@@ -206,25 +187,34 @@ export class AtmosphereController {
   public readonly playerLantern: THREE.PointLight;
   private readonly fog: THREE.FogExp2;
 
-  private timeOfDay = 0.24; // Starts in golden late-afternoon autumn light (0..1 full cycle)
-  private readonly blendedFogColor = new THREE.Color(0x283a36);
-  private readonly blendedAmbient = new THREE.Color(0x88b09a);
-  private readonly blendedSun = new THREE.Color(0xffe7bc);
+  private timeOfDay = 0.24;
+  private lightningFlash = 0;
+
+  // Scratch reusable colors (zero per-frame heap allocation!)
+  private readonly blendedFogColor = new THREE.Color(0x283c36);
+  private readonly blendedAmbient = new THREE.Color(0x96bca6);
+  private readonly blendedSun = new THREE.Color(0xffe9c2);
+  private readonly scratchGoalFog = new THREE.Color();
+  private readonly scratchGoalSun = new THREE.Color();
+  private readonly nightFog = new THREE.Color(0x131b28);
+  private readonly duskFog = new THREE.Color(0x542c22);
+  private readonly moonTint = new THREE.Color(0x9eb8ec);
+  private readonly duskSun = new THREE.Color(0xff9854);
 
   constructor(private readonly scene: THREE.Scene) {
-    this.fog = new THREE.FogExp2(0x283a36, 0.015);
+    this.fog = new THREE.FogExp2(0x283c36, 0.014);
     this.scene.fog = this.fog;
     this.scene.background = this.blendedFogColor.clone();
 
-    this.hemiLight = new THREE.HemisphereLight(0xa8c6b8, 0x2a241e, 0.95);
+    this.hemiLight = new THREE.HemisphereLight(0xa8c6b8, 0x332b24, 1.05);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe6ba, 2.25);
+    this.sunLight = new THREE.DirectionalLight(0xffe6ba, 2.2);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 96;
-    const d = 30;
+    this.sunLight.shadow.camera.far = 92;
+    const d = 28;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -234,55 +224,62 @@ export class AtmosphereController {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Subtle warm lantern rim light illuminating player & nearby sprites at dusk/night
-    this.playerLantern = new THREE.PointLight(0xffb464, 1.8, 16, 1.4);
+    // Only 1 persistent player lantern light + nearest dynamic shrine/brazier lights!
+    this.playerLantern = new THREE.PointLight(0xffb868, 1.5, 14, 1.5);
     this.scene.add(this.playerLantern);
   }
 
+  public triggerLightningFlash(): void {
+    this.lightningFlash = 1.0;
+  }
+
   public update(dt: number, biome: BiomeId, focusX: number, focusY: number, focusZ: number): void {
-    // Full day-night cycle every ~220 seconds (keeps dramatic dusk/dawn/moonlit moods flowing)
-    this.timeOfDay = (this.timeOfDay + dt / 220) % 1;
+    this.timeOfDay = (this.timeOfDay + dt / 600) % 1;
     const sunAngle = this.timeOfDay * Math.PI * 2;
-    const dayFactor = Math.max(0, Math.sin(sunAngle)); // 0 at night, 1 at noon
-    const duskFactor = Math.exp(-Math.pow((dayFactor - 0.22) * 4.0, 2));
+    const dayFactor = Math.max(0.18, Math.sin(sunAngle));
+    const duskFactor = Math.exp(-Math.pow((dayFactor - 0.25) * 4.0, 2));
+
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.2);
+    }
 
     const target = BIOME_ATMOS[biome];
     const rate = 1 - Math.exp(-1.8 * dt);
 
-    // Blend biome fog tinted by day/night cycle
-    const nightFog = new THREE.Color(0x111824);
-    const duskFog = new THREE.Color(0x522a22);
-    const goalFog = target.fogColor.clone();
-    goalFog.lerp(nightFog, (1 - dayFactor) * 0.55);
-    goalFog.lerp(duskFog, duskFactor * 0.35);
+    this.scratchGoalFog.copy(target.fogColor);
+    this.scratchGoalFog.lerp(this.nightFog, (1 - dayFactor) * 0.45);
+    this.scratchGoalFog.lerp(this.duskFog, duskFactor * 0.30);
 
-    this.blendedFogColor.lerp(goalFog, rate);
+    this.blendedFogColor.lerp(this.scratchGoalFog, rate);
     this.fog.color.copy(this.blendedFogColor);
     this.fog.density += (target.fogDensity - this.fog.density) * rate;
     (this.scene.background as THREE.Color).copy(this.blendedFogColor);
 
     this.blendedAmbient.lerp(target.ambientColor, rate);
     this.hemiLight.color.copy(this.blendedAmbient);
-    this.hemiLight.intensity = 0.85 + dayFactor * 0.65;
+    this.hemiLight.intensity = 0.88 + dayFactor * 0.58 + this.lightningFlash * 1.4;
 
-    const goalSun = target.sunTint.clone().lerp(new THREE.Color(0x9ab4e8), (1 - dayFactor) * 0.65);
-    goalSun.lerp(new THREE.Color(0xff9452), duskFactor * 0.45);
-    this.blendedSun.lerp(goalSun, rate);
+    this.scratchGoalSun.copy(target.sunTint);
+    this.scratchGoalSun.lerp(this.moonTint, (1 - dayFactor) * 0.55);
+    this.scratchGoalSun.lerp(this.duskSun, duskFactor * 0.38);
+    this.blendedSun.lerp(this.scratchGoalSun, rate);
     this.sunLight.color.copy(this.blendedSun);
-    this.sunLight.intensity = 1.45 + dayFactor * 1.35;
+    this.sunLight.intensity = 1.45 + dayFactor * 1.25 + this.lightningFlash * 2.2;
 
-    // Anchor shadow frustum cleanly around the player so shadows stay razor-sharp across the open world!
-    const orbitX = Math.cos(sunAngle) * 30;
-    const orbitY = 18 + dayFactor * 22;
-    const orbitZ = 18 + Math.sin(sunAngle) * 14;
-    this.sunLight.position.set(focusX + orbitX, focusY + orbitY, focusZ + orbitZ);
-    this.sunLight.target.position.set(focusX, focusY, focusZ);
+    // Texel-snap shadow frustum center (56m frustum / 1024px ≈ 0.0547m -> snap to 0.22m grid)
+    // Eliminates shimmering shadow edges as the player walks!
+    const snap = 0.22;
+    const sx = Math.round(focusX / snap) * snap;
+    const sz = Math.round(focusZ / snap) * snap;
+    const sy = Math.round(focusY / snap) * snap;
 
-    this.playerLantern.position.set(focusX, focusY + 2.4, focusZ + 1.2);
-    this.playerLantern.intensity = 1.15 + (1 - dayFactor) * 1.45;
-  }
+    const orbitX = Math.cos(sunAngle) * 24;
+    const orbitY = 20 + dayFactor * 18;
+    const orbitZ = 16 + Math.sin(sunAngle) * 10;
+    this.sunLight.position.set(sx + orbitX, sy + orbitY, sz + orbitZ);
+    this.sunLight.target.position.set(sx, sy, sz);
 
-  public getTimeOfDay(): number {
-    return this.timeOfDay;
+    this.playerLantern.position.set(focusX, focusY + 2.2, focusZ + 1.0);
+    this.playerLantern.intensity = 1.1 + (1 - dayFactor) * 1.2;
   }
 }

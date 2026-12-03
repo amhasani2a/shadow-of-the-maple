@@ -1,33 +1,35 @@
 import * as THREE from 'three';
-import type { LoadedAssets } from '../engine/AssetLoader';
-import { createHD2DSpriteMesh } from '../engine/Shaders';
+import type { Props3DKit } from '../models/Props3D';
 import type { CampDef, ChestDef, SaveData, ShrineDef } from '../types';
 import { getTerrainHeight } from './TerrainHeight';
 import { CAMPS, CHESTS, SHRINES } from './WorldConfig';
 
 export interface ShrineInstance {
   def: ShrineDef;
-  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  group: THREE.Group;
   light: THREE.PointLight;
   ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
 }
 
 export interface ChestInstance {
   def: ChestDef;
-  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  group: THREE.Group;
   glowRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   opened: boolean;
 }
 
 export interface CampBannerInstance {
   def: CampDef;
-  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  group: THREE.Group;
   liberated: boolean;
 }
 
 /**
- * Manages interactive world structures: Rest Shrines, Ancient Skill Scroll Chests,
- * and Enemy Camp War Banners.
+ * Manages True 3D interactive world landmarks:
+ *  - 3D Hokora Rest Shrines (budgeted single nearest PointLight!)
+ *  - 3D Lacquered Scroll Coffers
+ *  - 3D Samurai Camp Nobori War Banners
+ *  - 3D Dropped Sen Spirit Pouch at player's last death site (reclaimable stakes!)
  */
 export class WorldEntities {
   public readonly shrines: ShrineInstance[] = [];
@@ -35,24 +37,27 @@ export class WorldEntities {
   public readonly banners: CampBannerInstance[] = [];
 
   private readonly group = new THREE.Group();
+  private readonly dropMarker: THREE.Group;
+  private readonly dropOrb: THREE.Mesh;
 
   constructor(
     private readonly scene: THREE.Scene,
-    assets: LoadedAssets,
+    propsKit: Props3DKit,
     saveData: SaveData
   ) {
-    // 1. Build 4 Sacred Rest Shrines
-    const ringGeo = new THREE.RingGeometry(1.6, 2.05, 32);
+    const ringGeo = new THREE.RingGeometry(1.75, 2.2, 32);
     ringGeo.rotateX(-Math.PI / 2);
 
+    // 1. Build 4 True 3D Sacred Rest Shrines
     for (const def of SHRINES) {
       const y = getTerrainHeight(def.x, def.z);
-      const mesh = createHD2DSpriteMesh(assets.propTextures.rest_shrine, 5.2, 5.2);
-      mesh.position.set(def.x, y - 0.08, def.z);
-      this.group.add(mesh);
+      const shrineObj = propsKit.createRestShrine();
+      shrineObj.position.set(def.x, y - 0.05, def.z);
+      this.group.add(shrineObj);
 
-      const light = new THREE.PointLight(0xffb44c, 2.6, 16, 1.5);
-      light.position.set(def.x, y + 2.4, def.z + 0.8);
+      // Budgeted light: starts at 0 and turns on ONLY when player is within 24m!
+      const light = new THREE.PointLight(0xffb44c, 0, 16, 1.5);
+      light.position.set(def.x, y + 2.2, def.z + 0.9);
       this.group.add(light);
 
       const ringMat = new THREE.MeshBasicMaterial({
@@ -66,27 +71,25 @@ export class WorldEntities {
       ring.position.set(def.x, y + 0.08, def.z);
       this.group.add(ring);
 
-      this.shrines.push({ def, mesh, light, ring });
+      this.shrines.push({ def, group: shrineObj, light, ring });
     }
 
-    // 2. Build 6 Ancient Skill Scroll Chests
-    const chestRingGeo = new THREE.RingGeometry(0.9, 1.25, 24);
+    // 2. Build 6 True 3D Ancient Skill Scroll Chests
+    const chestRingGeo = new THREE.RingGeometry(0.95, 1.32, 24);
     chestRingGeo.rotateX(-Math.PI / 2);
 
     for (const def of CHESTS) {
       const y = getTerrainHeight(def.x, def.z);
       const opened = saveData.openedChests.includes(def.id);
-      const mesh = createHD2DSpriteMesh(assets.propTextures.scroll_chest, 2.5, 2.5);
-      mesh.position.set(def.x, y - 0.04, def.z);
-      if (opened) {
-        mesh.material.color.setHex(0x6b6760);
-      }
-      this.group.add(mesh);
+      const chestObj = propsKit.createScrollChest();
+      chestObj.position.set(def.x, y - 0.04, def.z);
+      if (opened) chestObj.scale.set(0.92, 0.82, 0.92);
+      this.group.add(chestObj);
 
       const glowMat = new THREE.MeshBasicMaterial({
         color: 0xffd858,
         transparent: true,
-        opacity: opened ? 0 : 0.72,
+        opacity: opened ? 0 : 0.78,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -95,24 +98,41 @@ export class WorldEntities {
       glowRing.visible = !opened;
       this.group.add(glowRing);
 
-      this.chests.push({ def, mesh, glowRing, opened });
+      this.chests.push({ def, group: chestObj, glowRing, opened });
     }
 
-    // 3. Build 4 Enemy Camp Crimson Nobori War Banners
+    // 3. Build 4 True 3D Enemy Camp Nobori War Banners
     for (const def of CAMPS) {
       const y = getTerrainHeight(def.x, def.z);
       const liberated = saveData.liberatedCamps.includes(def.id);
-      const mesh = createHD2DSpriteMesh(assets.propTextures.camp_banner, 4.8, 4.8);
-      mesh.position.set(def.x, y - 0.08, def.z - 2.6);
+      const bannerObj = propsKit.createCampBanner();
+      bannerObj.position.set(def.x, y - 0.05, def.z - 2.6);
       if (liberated) {
-        mesh.rotation.z = 1.25; // Fallen conquered war banner!
-        mesh.position.y = y - 0.7;
-        mesh.material.color.setHex(0x706864);
+        bannerObj.rotation.z = 1.28;
+        bannerObj.position.y = y - 0.4;
       }
-      this.group.add(mesh);
-      this.banners.push({ def, mesh, liberated });
+      this.group.add(bannerObj);
+      this.banners.push({ def, group: bannerObj, liberated });
     }
 
+    // 4. Dropped Sen Spirit Beacon (appears where player last fell so death has real stakes!)
+    this.dropMarker = new THREE.Group();
+    this.dropOrb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.45, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffdc64 })
+    );
+    this.dropOrb.position.y = 1.1;
+    const dropRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.7, 1.05, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffc842, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+    );
+    dropRing.rotation.x = -Math.PI / 2;
+    dropRing.position.y = 0.08;
+    this.dropMarker.add(this.dropOrb, dropRing);
+    this.dropMarker.visible = false;
+    this.group.add(this.dropMarker);
+
+    this.syncDropMarker(saveData);
     this.scene.add(this.group);
   }
 
@@ -124,21 +144,26 @@ export class WorldEntities {
     for (const c of this.chests) {
       c.opened = saveData.openedChests.includes(c.def.id);
       c.glowRing.visible = !c.opened;
-      c.mesh.material.color.setHex(c.opened ? 0x6b6760 : 0xffffff);
+      c.group.scale.set(c.opened ? 0.92 : 1, c.opened ? 0.82 : 1, c.opened ? 0.92 : 1);
     }
     for (const b of this.banners) {
       const lib = saveData.liberatedCamps.includes(b.def.id);
       b.liberated = lib;
       const y = getTerrainHeight(b.def.x, b.def.z);
-      if (lib) {
-        b.mesh.rotation.z = 1.25;
-        b.mesh.position.y = y - 0.7;
-        b.mesh.material.color.setHex(0x706864);
-      } else {
-        b.mesh.rotation.z = 0;
-        b.mesh.position.y = y - 0.08;
-        b.mesh.material.color.setHex(0xffffff);
-      }
+      b.group.rotation.z = lib ? 1.28 : 0;
+      b.group.position.y = lib ? y - 0.4 : y - 0.05;
+    }
+    this.syncDropMarker(saveData);
+  }
+
+  public syncDropMarker(saveData: SaveData): void {
+    const drop = saveData.droppedSen;
+    if (drop && drop.amount > 0) {
+      const y = getTerrainHeight(drop.x, drop.z);
+      this.dropMarker.position.set(drop.x, y, drop.z);
+      this.dropMarker.visible = true;
+    } else {
+      this.dropMarker.visible = false;
     }
   }
 
@@ -147,7 +172,7 @@ export class WorldEntities {
     if (!c) return;
     c.opened = true;
     c.glowRing.visible = false;
-    c.mesh.material.color.setHex(0x6b6760);
+    c.group.scale.set(0.92, 0.82, 0.92);
   }
 
   public markCampLiberated(id: string): void {
@@ -155,9 +180,8 @@ export class WorldEntities {
     if (!b) return;
     b.liberated = true;
     const y = getTerrainHeight(b.def.x, b.def.z);
-    b.mesh.rotation.z = 1.25;
-    b.mesh.position.y = y - 0.7;
-    b.mesh.material.color.setHex(0x706864);
+    b.group.rotation.z = 1.28;
+    b.group.position.y = y - 0.4;
   }
 
   public markShrineDiscovered(id: string): void {
@@ -193,10 +217,12 @@ export class WorldEntities {
     return best;
   }
 
-  public update(t: number): void {
+  public update(t: number, playerX: number, playerZ: number): void {
+    // Budgeted Shrine Lights: only illuminate shrines within 26m of player!
     for (let i = 0; i < this.shrines.length; i++) {
       const s = this.shrines[i];
-      s.light.intensity = 2.4 + Math.sin(t * 5.2 + i * 1.7) * 0.45;
+      const d = Math.hypot(playerX - s.def.x, playerZ - s.def.z);
+      s.light.intensity = d < 26 ? 2.5 + Math.sin(t * 5.2 + i * 1.7) * 0.45 : 0;
       s.ring.material.opacity = 0.42 + Math.sin(t * 2.6 + i) * 0.16;
     }
     for (let i = 0; i < this.chests.length; i++) {
@@ -204,6 +230,10 @@ export class WorldEntities {
       if (!c.opened) {
         c.glowRing.scale.setScalar(0.95 + Math.sin(t * 4.2 + i) * 0.12);
       }
+    }
+    if (this.dropMarker.visible) {
+      this.dropOrb.rotation.y = t * 2.4;
+      this.dropOrb.position.y = 1.15 + Math.sin(t * 3.8) * 0.22;
     }
   }
 }

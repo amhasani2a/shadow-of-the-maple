@@ -3,8 +3,9 @@ import type { Lang, SwordStance } from '../types';
 
 /**
  * Multi-Touch Virtual Joystick & Ergonomic Samurai Action Pad for Mobile/Tablet.
- * Always uses LTR physical screen anchoring (joystick bottom-left, combat pad bottom-right)
- * regardless of Persian RTL document direction.
+ * - Uses strict touch/coarse-pointer detection so narrow desktop windows never show fake touch pads.
+ * - Always uses LTR physical screen anchoring (joystick bottom-left, combat pad bottom-right).
+ * - Includes Lock-On (🎯) and Shinobi Kunai (✦) buttons alongside Slash, Parry, Heavy, Dodge, Heal & Stance.
  */
 export class TouchControls {
   private container!: HTMLElement;
@@ -14,7 +15,9 @@ export class TouchControls {
   private joyHint!: HTMLElement;
   private btnExec!: HTMLButtonElement;
   private btnGourdBadge!: HTMLElement;
+  private btnKunaiBadge!: HTMLElement;
   private btnStanceEl!: HTMLButtonElement;
+  private btnLockEl!: HTMLButtonElement;
 
   private joyPointerId: number | null = null;
   private joyOriginX = 0;
@@ -25,6 +28,14 @@ export class TouchControls {
   private lang: Lang;
   private visible = false;
   private hasMovedOnce = false;
+
+  // Cached values to avoid redundant DOM writes
+  private lastGourds = -1;
+  private lastKunai = -1;
+  private lastStance: SwordStance | null = null;
+  private lastLocked = false;
+  private lastInteract = false;
+  private lastDanger = false;
 
   constructor(
     private readonly parent: HTMLElement,
@@ -39,15 +50,16 @@ export class TouchControls {
   public static isTouchEnvironment(): boolean {
     if (typeof window === 'undefined') return false;
     return (
-      window.matchMedia?.('(pointer: coarse)').matches ||
-      'ontouchstart' in window ||
-      navigator.maxTouchPoints > 0 ||
-      window.innerWidth <= 900
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+      ('ontouchstart' in window && navigator.maxTouchPoints > 0) ||
+      navigator.maxTouchPoints > 0
     );
   }
 
   public setLanguage(lang: Lang): void {
     this.lang = lang;
+    this.lastStance = null;
+    this.lastInteract = !this.lastInteract;
     this.updateLabels();
   }
 
@@ -62,12 +74,28 @@ export class TouchControls {
     }
   }
 
-  public updateDynamicState(gourds: number, stance: SwordStance, hasInteract: boolean, isDangerPrompt: boolean): void {
+  public updateDynamicState(
+    gourds: number,
+    kunai: number,
+    stance: SwordStance,
+    lockedOn: boolean,
+    hasInteract: boolean,
+    isDangerPrompt: boolean
+  ): void {
     if (!this.container) return;
-    if (this.btnGourdBadge) {
+
+    if (gourds !== this.lastGourds) {
+      this.lastGourds = gourds;
       this.btnGourdBadge.textContent = String(gourds);
     }
-    if (this.btnStanceEl) {
+
+    if (kunai !== this.lastKunai) {
+      this.lastKunai = kunai;
+      this.btnKunaiBadge.textContent = String(kunai);
+    }
+
+    if (stance !== this.lastStance) {
+      this.lastStance = stance;
       this.btnStanceEl.classList.toggle('stone', stance === 'stone');
       const lbl = this.btnStanceEl.querySelector('.tbtn-lbl');
       if (lbl) {
@@ -81,7 +109,15 @@ export class TouchControls {
             : 'Stone';
       }
     }
-    if (this.btnExec) {
+
+    if (lockedOn !== this.lastLocked) {
+      this.lastLocked = lockedOn;
+      this.btnLockEl.classList.toggle('locked', lockedOn);
+    }
+
+    if (hasInteract !== this.lastInteract || isDangerPrompt !== this.lastDanger) {
+      this.lastInteract = hasInteract;
+      this.lastDanger = isDangerPrompt;
       this.btnExec.classList.toggle('visible', hasInteract);
       this.btnExec.classList.toggle('danger', isDangerPrompt);
       const lbl = this.btnExec.querySelector('.tbtn-lbl');
@@ -120,8 +156,17 @@ export class TouchControls {
       <div class="action-pad" id="touch-action-pad">
         <div class="util-row">
           <button class="tbtn util exec" id="tbtn-interact" type="button">
-            <span class="tbtn-ico">✦</span>
+            <span class="tbtn-ico">斬</span>
             <span class="tbtn-lbl">تعامل</span>
+          </button>
+          <button class="tbtn util lock" id="tbtn-lock" type="button">
+            <span class="tbtn-ico">◎</span>
+            <span class="tbtn-lbl" data-i18n="lock">قفل</span>
+          </button>
+          <button class="tbtn util kunai" id="tbtn-kunai" type="button">
+            <span class="tbtn-badge kunai-b" id="tbtn-kunai-badge">6</span>
+            <span class="tbtn-ico">✧</span>
+            <span class="tbtn-lbl" data-i18n="kunai">کونای</span>
           </button>
           <button class="tbtn util heal" id="tbtn-heal" type="button">
             <span class="tbtn-badge" id="tbtn-gourd-badge">3</span>
@@ -163,7 +208,9 @@ export class TouchControls {
     this.joyHint = this.container.querySelector('#touch-joy-hint')!;
     this.btnExec = this.container.querySelector('#tbtn-interact')!;
     this.btnGourdBadge = this.container.querySelector('#tbtn-gourd-badge')!;
+    this.btnKunaiBadge = this.container.querySelector('#tbtn-kunai-badge')!;
     this.btnStanceEl = this.container.querySelector('#tbtn-stance')!;
+    this.btnLockEl = this.container.querySelector('#tbtn-lock')!;
 
     this.updateLabels();
     this.bindPointerEvents();
@@ -176,8 +223,8 @@ export class TouchControls {
   private updateLabels(): void {
     const isFa = this.lang === 'fa';
     const map: Record<string, string> = isFa
-      ? { slash: 'ضربه', parry: 'پَری', heavy: 'سنگین', dodge: 'جاخالی', heal: 'شفا' }
-      : { slash: 'Slash', parry: 'Parry', heavy: 'Heavy', dodge: 'Dodge', heal: 'Heal' };
+      ? { slash: 'ضربه', parry: 'پَری', heavy: 'سنگین', dodge: 'جاخالی', heal: 'شفا', lock: 'قفل', kunai: 'کونای' }
+      : { slash: 'Slash', parry: 'Parry', heavy: 'Heavy', dodge: 'Dodge', heal: 'Heal', lock: 'Lock', kunai: 'Kunai' };
 
     this.container.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
       const k = el.dataset.i18n;
@@ -223,8 +270,11 @@ export class TouchControls {
     this.joyZone.addEventListener('pointercancel', endJoy);
     this.joyZone.addEventListener('lostpointercapture', endJoy);
 
-    // 2. Discrete Combat Buttons
-    const bindTap = (selector: string, action: 'light' | 'heavy' | 'dodge' | 'interact' | 'heal' | 'stance') => {
+    // 2. Discrete Combat & Shinobi Utility Buttons
+    const bindTap = (
+      selector: string,
+      action: 'light' | 'heavy' | 'dodge' | 'interact' | 'heal' | 'stance' | 'lock' | 'kunai'
+    ) => {
       const btn = this.container.querySelector<HTMLButtonElement>(selector);
       if (!btn) return;
       btn.addEventListener('pointerdown', (e) => {
@@ -245,6 +295,8 @@ export class TouchControls {
     bindTap('#tbtn-interact', 'interact');
     bindTap('#tbtn-heal', 'heal');
     bindTap('#tbtn-stance', 'stance');
+    bindTap('#tbtn-lock', 'lock');
+    bindTap('#tbtn-kunai', 'kunai');
 
     // 3. Guard / Perfect Parry Hold+Tap Button
     const parryBtn = this.container.querySelector<HTMLButtonElement>('#tbtn-parry');
@@ -287,8 +339,8 @@ export class TouchControls {
       return;
     }
 
-    const nx = (kx / this.maxRadius);
-    const nz = (ky / this.maxRadius);
+    const nx = kx / this.maxRadius;
+    const nz = ky / this.maxRadius;
     const isSprint = norm > 0.86;
     this.joyBase.classList.toggle('sprinting', isSprint);
     this.input.setTouchMove(nx, nz, isSprint);

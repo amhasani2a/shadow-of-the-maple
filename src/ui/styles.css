@@ -198,6 +198,87 @@ body,
   border-color: rgba(255, 197, 100, 0.6);
 }
 
+.resource-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.res-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  white-space: nowrap;
+}
+
+.res-pill.sen {
+  color: #ffe072;
+  border-color: rgba(255, 212, 84, 0.45);
+}
+
+.res-pill.kunai {
+  color: #b8e2ff;
+  border-color: rgba(136, 206, 255, 0.42);
+}
+
+/* ================= CINEMATIC EXECUTION LETTERBOX & KANJI 「斬」 ================= */
+.exec-cinema {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.exec-cinema.active {
+  opacity: 1;
+}
+
+.cinema-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 11vh;
+  background: #070606;
+  transform: scaleY(0);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cinema-bar.top {
+  top: 0;
+  transform-origin: top;
+}
+
+.cinema-bar.bottom {
+  bottom: 0;
+  transform-origin: bottom;
+}
+
+.exec-cinema.active .cinema-bar {
+  transform: scaleY(1);
+}
+
+.exec-kanji {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(1.8);
+  font-family: 'Noto Serif JP', serif;
+  font-size: clamp(92px, 18vw, 172px);
+  font-weight: 900;
+  color: #e62618;
+  text-shadow: 0 0 36px rgba(255, 48, 28, 0.9), 0 6px 24px rgba(0, 0, 0, 0.95);
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.exec-cinema.active .exec-kanji {
+  transform: translate(-50%, -50%) scale(1);
+}
+
 /* ================= MINIMAP & QUICK CONTROLS ================= */
 .hud-minimap-wrap {
   display: flex;
@@ -293,12 +374,13 @@ body,
   left: 50%;
   transform: translateX(-50%);
   width: min(460px, 44vw);
-  background: rgba(16, 12, 12, 0.88);
-  border: 1px solid rgba(220, 62, 42, 0.6);
+  background: rgba(14, 10, 10, 0.96);
+  border: 1px solid rgba(220, 62, 42, 0.68);
   border-radius: 8px;
   padding: 9px 14px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.72);
   display: none;
+  z-index: 6;
 }
 
 .boss-bar-wrap.active {
@@ -629,6 +711,26 @@ body,
   border-color: #ffc564;
 }
 
+.tbtn.util.lock {
+  border-color: rgba(217, 174, 89, 0.55);
+}
+
+.tbtn.util.lock.locked {
+  border-color: #ff5638;
+  background: radial-gradient(circle at 35% 30%, rgba(160, 42, 26, 0.92), rgba(54, 16, 12, 0.94));
+  box-shadow: 0 0 14px rgba(255, 72, 42, 0.72);
+}
+
+.tbtn.util.kunai {
+  border-color: #88ceff;
+}
+
+.tbtn-badge.kunai-b {
+  background: #68b8f0;
+  color: #081520;
+  border-color: #dff3ff;
+}
+
 .tbtn.util.exec {
   display: none;
   width: auto;
@@ -821,6 +923,23 @@ body,
   color: #f39a8e;
 }
 
+.btn.danger.armed {
+  background: rgba(224, 42, 26, 0.35);
+  border-color: #ff543e;
+  color: #fff0e8;
+}
+
+.btn.gold-btn {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgba(164, 120, 32, 0.42), rgba(74, 52, 16, 0.56));
+  color: #ffebb0;
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
 .mobile-ctrl-note {
   font-size: 12.5px;
   line-height: 1.6;
@@ -989,8 +1108,18 @@ body,
   .hud-status {
     flex: 1;
     width: auto;
-    max-width: 220px;
+    max-width: 245px;
     padding: 7px 9px;
+  }
+
+  .status-footer {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .res-pill {
+    font-size: 10px;
+    padding: 1px 5px;
   }
 
   .bar-row {

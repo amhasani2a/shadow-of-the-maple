@@ -1,10 +1,10 @@
 import type { Lang, SaveData } from '../types';
 
-const STORAGE_KEY = 'shadow_of_the_maple_save_v1';
+const STORAGE_KEY = 'shadow_of_the_maple_save_v2';
 
 export function createDefaultSave(lang: Lang = 'fa'): SaveData {
   return {
-    version: 1,
+    version: 2,
     lang,
     lastShrineId: 'shrine_bamboo',
     playerX: -54,
@@ -12,7 +12,10 @@ export function createDefaultSave(lang: Lang = 'fa'): SaveData {
     discoveredShrines: ['shrine_bamboo'],
     liberatedCamps: [],
     openedChests: [],
+    exploredBiomes: ['bamboo'],
     bossDefeated: false,
+    sen: 0,
+    droppedSen: null,
     upgrades: {
       attackLevel: 0,
       vitalityLevel: 0,
@@ -68,6 +71,11 @@ export class SaveManager {
           : def.discoveredShrines,
         liberatedCamps: Array.isArray(parsed.liberatedCamps) ? parsed.liberatedCamps : [],
         openedChests: Array.isArray(parsed.openedChests) ? parsed.openedChests : [],
+        exploredBiomes: Array.isArray(parsed.exploredBiomes)
+          ? Array.from(new Set(['bamboo', ...parsed.exploredBiomes]))
+          : def.exploredBiomes,
+        sen: typeof parsed.sen === 'number' ? parsed.sen : 0,
+        droppedSen: parsed.droppedSen || null,
         upgrades: { ...def.upgrades, ...(parsed.upgrades || {}) },
         stats: { ...def.stats, ...(parsed.stats || {}) },
         settings: { ...def.settings, ...(parsed.settings || {}) },

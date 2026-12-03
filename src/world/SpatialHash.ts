@@ -7,8 +7,7 @@ export interface CircleObstacle {
 }
 
 /**
- * O(1) 2D Grid Spatial Hash for Chunked Open-World Static Collisions.
- * Prevents testing against hundreds of world props every frame.
+ * O(1) 2D Grid Spatial Hash for Chunked Open-World Static Collisions & Stealth Line-of-Sight Raycasts.
  */
 export class SpatialHash {
   private readonly cells = new Map<string, CircleObstacle[]>();
@@ -69,9 +68,6 @@ export class SpatialHash {
     this.chunkIndex.delete(chunkKey);
   }
 
-  /**
-   * Resolves a moving circle (x, z, radius) against all nearby static obstacles in O(1) average time.
-   */
   public resolveCircle(x: number, z: number, radius: number): { x: number; z: number; collided: boolean } {
     const cx = Math.floor(x / this.cellSize);
     const cz = Math.floor(z / this.cellSize);
@@ -101,9 +97,6 @@ export class SpatialHash {
     return { x: rx, z: rz, collided };
   }
 
-  /**
-   * Fast ray/point collision test for projectiles (arrows) against rocks, cottages, trees.
-   */
   public hitsObstacle(x: number, z: number, radius = 0.25): boolean {
     const cx = Math.floor(x / this.cellSize);
     const cz = Math.floor(z / this.cellSize);
@@ -120,6 +113,25 @@ export class SpatialHash {
       }
     }
     return false;
+  }
+
+  /**
+   * True Stealth Line-of-Sight check: steps along segment (x1,z1)->(x2,z2)
+   * and returns false if blocked by cottages, rocks, or thick trees!
+   */
+  public hasLineOfSight(x1: number, z1: number, x2: number, z2: number): boolean {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.5) return true;
+    const steps = Math.min(20, Math.ceil(dist / 1.4));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const px = x1 + dx * t;
+      const pz = z1 + dz * t;
+      if (this.hitsObstacle(px, pz, 0.35)) return false;
+    }
+    return true;
   }
 
   public getObstacleCount(): number {

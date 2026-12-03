@@ -10,8 +10,9 @@ export interface LoadedAssets {
 }
 
 /**
- * Loads `assets/manifest.json` and preloads all chroma-keyed HD-2D sprite atlases,
- * individual architectural/flora props, and tileable biome ground textures.
+ * Fast Asset Loader for the True 3D Sumi-e Edition:
+ * Loads `assets/manifest.json`, the 4 seamless biome terrain textures, and UI crest.
+ * (All characters, enemies, trees, shrines & architecture are now true 3D cel-shaded models!)
  */
 export class AssetLoader {
   private readonly loader = new THREE.TextureLoader();
@@ -28,27 +29,6 @@ export class AssetLoader {
     const groundTextures = {} as Record<BiomeId, THREE.Texture>;
 
     const jobs: Array<Promise<void>> = [];
-
-    for (const [id, entry] of Object.entries(manifest.characters)) {
-      jobs.push(
-        this.loadTexture(entry.path, false).then((tex) => {
-          tex.repeat.set(1 / entry.frameCount, 1);
-          tex.wrapS = THREE.ClampToEdgeWrapping;
-          tex.wrapT = THREE.ClampToEdgeWrapping;
-          characterTextures[id] = tex;
-        })
-      );
-    }
-
-    for (const [id, entry] of Object.entries(manifest.props)) {
-      jobs.push(
-        this.loadTexture(entry.path, false).then((tex) => {
-          tex.wrapS = THREE.ClampToEdgeWrapping;
-          tex.wrapT = THREE.ClampToEdgeWrapping;
-          propTextures[id] = tex;
-        })
-      );
-    }
 
     const biomes: BiomeId[] = ['bamboo', 'village', 'maple', 'shrine'];
     for (const b of biomes) {

@@ -4,6 +4,8 @@ export type BiomeId = 'bamboo' | 'village' | 'maple' | 'shrine';
 
 export type SwordStance = 'wind' | 'stone';
 
+export type PerilousType = 'none' | 'sweep' | 'thrust';
+
 export type PlayerStateName =
   | 'IDLE'
   | 'MOVE'
@@ -17,6 +19,7 @@ export type PlayerStateName =
   | 'DODGE'
   | 'EXECUTION'
   | 'HEAL'
+  | 'KUNAI'
   | 'HURT'
   | 'STAGGERED'
   | 'DEAD';
@@ -26,6 +29,7 @@ export type EnemyArchetype = 'ashigaru' | 'ronin' | 'archer' | 'warlord';
 export type EnemyStateName =
   | 'IDLE'
   | 'PATROL'
+  | 'RETURNING'
   | 'APPROACH'
   | 'CIRCLE'
   | 'RETREAT'
@@ -111,6 +115,12 @@ export interface PlayerUpgrades {
   parryLevel: number;
 }
 
+export interface DroppedSen {
+  x: number;
+  z: number;
+  amount: number;
+}
+
 export interface SaveData {
   version: number;
   lang: Lang;
@@ -120,7 +130,10 @@ export interface SaveData {
   discoveredShrines: string[];
   liberatedCamps: string[];
   openedChests: string[];
+  exploredBiomes: BiomeId[];
   bossDefeated: boolean;
+  sen: number;
+  droppedSen: DroppedSen | null;
   upgrades: PlayerUpgrades;
   stats: {
     kills: number;
@@ -147,9 +160,11 @@ export interface InputSnapshot {
   interactPressed: boolean;
   healPressed: boolean;
   stancePressed: boolean;
+  lockPressed: boolean;
+  kunaiPressed: boolean;
   mapPressed: boolean;
   pausePressed: boolean;
-  aimDirX: number;
-  aimDirZ: number;
-  hasPointerAim: boolean;
+  pointerNdcX: number;
+  pointerNdcY: number;
+  hasRecentPointerAim: boolean;
 }

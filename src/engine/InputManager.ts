@@ -1,9 +1,12 @@
 import type { InputSnapshot } from '../types';
 
 /**
- * Unified Keyboard + Mouse + Gamepad Input Manager with Input Buffering.
- * Buffers discrete combat inputs (light, heavy, parry, dodge, interact) for 160ms
- * so presses made during hit-stop or late recovery frames execute crisply.
+ * Unified Keyboard + Mouse + Multi-Gamepad + Touch Input Manager
+ * Fixes from code audit:
+ *  - Pointer aim decays after 2.0s so keyboard/gamepad players never swing toward a parked cursor
+ *  - Left Click ALWAYS triggers Light Attack even while holding Shift (Sprint)
+ *  - Scans ALL connected gamepads (not just pads[0]) and supports Gamepad menu confirm
+ *  - Clean Lock-On (Q / R3) and Shinobi Kunai (G / D-Right) triggers
  */
 export class InputManager {
   private keysDown = new Set<string>();
@@ -17,17 +20,19 @@ export class InputManager {
     interact: 0,
     heal: 0,
     stance: 0,
+    lock: 0,
+    kunai: 0,
     map: 0,
     pause: 0,
+    menuConfirm: 0,
   };
 
   private prevGamepadButtons: boolean[] = [];
   private pointerNdcX = 0;
   private pointerNdcY = 0;
-  private hasPointerMoved = false;
+  private pointerRecentTimer = 0;
   private gameplayActive = false;
 
-  // Virtual touch controls state (driven by TouchControls on mobile/tablet)
   private touchMoveX = 0;
   private touchMoveZ = 0;
   private touchSprint = false;
@@ -51,6 +56,10 @@ export class InputManager {
     this.onBlurBound = () => {
       this.keysDown.clear();
       this.mouseButtons.clear();
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      this.touchSprint = false;
+      this.touchGuardHeld = false;
     };
 
     window.addEventListener('keydown', this.onKeyDownBound);
@@ -77,21 +86,25 @@ export class InputManager {
     this.touchMoveX = x;
     this.touchMoveZ = z;
     this.touchSprint = sprint;
+    this.pointerRecentTimer = 0;
   }
 
   public setTouchGuard(held: boolean): void {
     if (held && !this.touchGuardHeld && this.gameplayActive) {
-      this.bufferAction('parry', 0.18);
+      this.bufferAction('parry', 0.16);
     }
     this.touchGuardHeld = held;
   }
 
-  public triggerTouchAction(action: 'light' | 'heavy' | 'parry' | 'dodge' | 'interact' | 'heal' | 'stance'): void {
+  public triggerTouchAction(
+    action: 'light' | 'heavy' | 'parry' | 'dodge' | 'interact' | 'heal' | 'stance' | 'lock' | 'kunai'
+  ): void {
     if (!this.gameplayActive) return;
+    this.pointerRecentTimer = 0;
     this.bufferAction(action, 0.18);
   }
 
-  private bufferAction(name: string, duration = 0.16): void {
+  private bufferAction(name: string, duration = 0.15): void {
     this.buffers[name] = Math.max(this.buffers[name] || 0, duration);
   }
 
@@ -111,7 +124,14 @@ export class InputManager {
     if (e.repeat) return;
     const code = e.code;
 
-    if (code === 'Tab' || code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
+    if (
+      code === 'Tab' ||
+      code === 'Space' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight'
+    ) {
       if (this.gameplayActive) e.preventDefault();
     }
 
@@ -119,16 +139,19 @@ export class InputManager {
 
     if (code === 'KeyM') this.bufferAction('map', 0.12);
     if (code === 'Escape' || code === 'KeyP') this.bufferAction('pause', 0.12);
+    if (code === 'Enter') this.bufferAction('menuConfirm', 0.14);
 
     if (!this.gameplayActive) return;
 
     if (code === 'KeyJ') this.bufferAction('light');
     if (code === 'KeyK' || code === 'KeyX') this.bufferAction('heavy');
-    if (code === 'KeyL' || code === 'KeyF') this.bufferAction('parry', 0.15);
+    if (code === 'KeyL' || code === 'KeyF') this.bufferAction('parry', 0.14);
     if (code === 'Space') this.bufferAction('dodge', 0.16);
     if (code === 'KeyE') this.bufferAction('interact', 0.18);
     if (code === 'KeyR') this.bufferAction('heal', 0.18);
     if (code === 'Tab' || code === 'KeyC') this.bufferAction('stance', 0.16);
+    if (code === 'KeyQ') this.bufferAction('lock', 0.16);
+    if (code === 'KeyG') this.bufferAction('kunai', 0.16);
   }
 
   private onKeyUp(e: KeyboardEvent): void {
@@ -138,14 +161,12 @@ export class InputManager {
   private onMouseDown(e: MouseEvent): void {
     if (!this.gameplayActive) return;
     this.mouseButtons.add(e.button);
+    this.pointerRecentTimer = 2.0;
     if (e.button === 0) {
-      if (this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight')) {
-        this.bufferAction('heavy');
-      } else {
-        this.bufferAction('light');
-      }
+      // LMB ALWAYS triggers Light Attack (never hijacked by Shift Sprint!)
+      this.bufferAction('light');
     } else if (e.button === 2) {
-      this.bufferAction('parry', 0.15);
+      this.bufferAction('parry', 0.14);
     } else if (e.button === 1) {
       e.preventDefault();
       this.bufferAction('heavy');
@@ -160,8 +181,8 @@ export class InputManager {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     this.pointerNdcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointerNdcY = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    this.hasPointerMoved = true;
+    this.pointerNdcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+    this.pointerRecentTimer = 2.0;
   }
 
   public update(dt: number): void {
@@ -170,12 +191,19 @@ export class InputManager {
         this.buffers[k] = Math.max(0, this.buffers[k] - dt);
       }
     }
+    if (this.pointerRecentTimer > 0) {
+      this.pointerRecentTimer = Math.max(0, this.pointerRecentTimer - dt);
+    }
     this.pollGamepad();
   }
 
+  private getActiveGamepad(): Gamepad | null {
+    const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+    return pads.find((p): p is Gamepad => Boolean(p && p.connected)) || null;
+  }
+
   private pollGamepad(): void {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const pad = pads[0];
+    const pad = this.getActiveGamepad();
     if (!pad) return;
 
     const justPressed = (idx: number): boolean => {
@@ -184,17 +212,21 @@ export class InputManager {
       return curr && !prev;
     };
 
-    if (justPressed(9)) this.bufferAction('pause', 0.12); // Start
-    if (justPressed(8)) this.bufferAction('map', 0.12); // Select/Back
+    if (justPressed(9)) this.bufferAction('pause', 0.12);
+    if (justPressed(8)) this.bufferAction('map', 0.12);
 
-    if (this.gameplayActive) {
-      if (justPressed(2) || justPressed(5)) this.bufferAction('light'); // X / RB
-      if (justPressed(3) || justPressed(7)) this.bufferAction('heavy'); // Y / RT
-      if (justPressed(4) || justPressed(6)) this.bufferAction('parry', 0.15); // LB / LT
-      if (justPressed(0) || justPressed(1)) this.bufferAction('dodge', 0.16); // A / B
-      if (justPressed(12)) this.bufferAction('heal', 0.16); // D-Up
-      if (justPressed(13)) this.bufferAction('stance', 0.16); // D-Down
-      if (justPressed(14) || justPressed(15)) this.bufferAction('interact', 0.16);
+    if (!this.gameplayActive) {
+      if (justPressed(0)) this.bufferAction('menuConfirm', 0.14); // A confirms in menus!
+    } else {
+      if (justPressed(2) || justPressed(5)) this.bufferAction('light');
+      if (justPressed(3) || justPressed(7)) this.bufferAction('heavy');
+      if (justPressed(4) || justPressed(6)) this.bufferAction('parry', 0.14);
+      if (justPressed(0) || justPressed(1)) this.bufferAction('dodge', 0.16);
+      if (justPressed(11)) this.bufferAction('lock', 0.16); // R3 Lock-On!
+      if (justPressed(12)) this.bufferAction('heal', 0.16);
+      if (justPressed(13)) this.bufferAction('stance', 0.16);
+      if (justPressed(15)) this.bufferAction('kunai', 0.16);
+      if (justPressed(14)) this.bufferAction('interact', 0.16);
     }
 
     this.prevGamepadButtons = pad.buttons.map((b) => b.pressed);
@@ -210,20 +242,19 @@ export class InputManager {
 
     let gpSprint = false;
     let gpGuard = false;
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const pad = pads[0];
+    const pad = this.getActiveGamepad();
     if (pad) {
       const lx = Math.abs(pad.axes[0] || 0) > 0.18 ? pad.axes[0] : 0;
       const ly = Math.abs(pad.axes[1] || 0) > 0.18 ? pad.axes[1] : 0;
       if (Math.hypot(lx, ly) > 0.18) {
         mx += lx;
         mz += ly;
+        this.pointerRecentTimer = 0;
       }
       gpSprint = Boolean(pad.buttons[10]?.pressed);
       gpGuard = Boolean(pad.buttons[4]?.pressed || pad.buttons[6]?.pressed);
     }
 
-    // Combine virtual touch joystick input cleanly
     if (Math.hypot(this.touchMoveX, this.touchMoveZ) > 0.06) {
       mx += this.touchMoveX;
       mz += this.touchMoveZ;
@@ -247,10 +278,6 @@ export class InputManager {
       gpGuard ||
       this.touchGuardHeld;
 
-    const aimLen = Math.hypot(this.pointerNdcX, this.pointerNdcY);
-    const aimDirX = aimLen > 0.05 ? this.pointerNdcX / aimLen : 1;
-    const aimDirZ = aimLen > 0.05 ? this.pointerNdcY / aimLen : 0;
-
     return {
       moveX: mx,
       moveZ: mz,
@@ -263,11 +290,13 @@ export class InputManager {
       interactPressed: this.peekBuffer('interact'),
       healPressed: this.peekBuffer('heal'),
       stancePressed: this.peekBuffer('stance'),
+      lockPressed: this.peekBuffer('lock'),
+      kunaiPressed: this.peekBuffer('kunai'),
       mapPressed: this.peekBuffer('map'),
       pausePressed: this.peekBuffer('pause'),
-      aimDirX,
-      aimDirZ,
-      hasPointerAim: this.hasPointerMoved,
+      pointerNdcX: this.pointerNdcX,
+      pointerNdcY: this.pointerNdcY,
+      hasRecentPointerAim: this.pointerRecentTimer > 0,
     };
   }
 

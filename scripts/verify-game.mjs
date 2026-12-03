@@ -105,14 +105,18 @@ async function main() {
   await page.waitForTimeout(900);
   await snap('02_gameplay_bamboo.png');
 
-  // 3. Test Movement, Attack Combo, Guard/Parry, Dodge, Stance Switch near first Ashigaru!
+  // 3. Test Lock-On, Kunai, Movement, Attack Combo, Guard/Parry, Dodge, Stance Switch near first Ashigaru!
   await page.evaluate(() => window.__GAME__.teleport(-47.5, 44));
   await page.waitForTimeout(450);
+  await page.keyboard.press('KeyQ'); // Lock-On!
+  await page.waitForTimeout(160);
+  await page.keyboard.press('KeyG'); // Throw Shinobi Kunai!
+  await page.waitForTimeout(180);
 
   // Move right/up toward enemy & slash
   await page.keyboard.down('KeyD');
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(380);
+  await page.waitForTimeout(360);
   await page.keyboard.up('KeyD');
   await page.keyboard.up('KeyW');
 
@@ -143,22 +147,34 @@ async function main() {
   await page.waitForTimeout(650);
   await snap('04_biome_maple.png');
 
-  // 5. War-Torn Village & Enemy Camp
+  // 5. War-Torn Village & Enemy Camp (3D Minka Cottages!)
   await page.evaluate(() => window.__GAME__.teleport(78, 38));
   await page.waitForTimeout(650);
   await snap('05_biome_village.png');
 
-  // 6. Mountain Shrine & Warlord Boss Keep Arena (epic duel framing!)
-  await page.evaluate(() => window.__GAME__.teleport(107, -105));
-  await page.waitForTimeout(700);
-  await snap('06_boss_arena.png');
+  // 6. Previously Misplaced Maple-Shrine Bridge (now centered at x=12.90, z=-64 over the river!)
+  await page.evaluate(() => window.__GAME__.teleport(12.9, -64));
+  await page.waitForTimeout(650);
+  await snap('08_bridge_maple_shrine.png');
 
-  // 7. World Map + English Bilingual Switch
+  // 7. World Map (accurate meandering curved river!) + English Bilingual Switch
   await page.keyboard.press('KeyM');
   await page.waitForTimeout(450);
   await page.evaluate(() => window.__GAME__.toggleLang());
   await page.waitForTimeout(450);
   await snap('07_world_map_en.png');
+  await page.keyboard.press('KeyM');
+  await page.waitForTimeout(250);
+
+  // 8. Mountain Shrine & Warlord Boss Keep Arena (3D Lord Kurogane!)
+  await page.evaluate(() => window.__GAME__.teleport(107, -105));
+  await page.waitForTimeout(650);
+  await snap('06_boss_arena.png');
+
+  // 9. Cinematic Execution Kanji Stamp preview
+  await page.evaluate(() => window.__GAME__.triggerExecutionTest());
+  await page.waitForTimeout(180);
+  await snap('09_execution_cinema.png');
 
   await browser.close();
 

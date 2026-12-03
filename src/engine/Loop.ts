@@ -1,5 +1,8 @@
 /**
- * Fixed-Timestep Engine Loop with Real-Time Hit-Stop Support & Smoothed FPS Counter
+ * Fixed-Timestep Engine Loop with:
+ *  - Crisp Hit-Stop freezes (40-105ms)
+ *  - Cinematic Slow-Motion ramp (for Deathblow Executions!)
+ *  - Smooth 120Hz/144Hz render interpolation alpha (eliminates high-refresh judder!)
  */
 export class GameLoop {
   private readonly fixedDt = 1 / 60;
@@ -9,12 +12,15 @@ export class GameLoop {
   private running = false;
 
   private hitStopRemaining = 0;
+  private slowMoRemaining = 0;
+  private slowMoScale = 1.0;
+
   private fpsSmoothed = 60;
   private frameCounter = 0;
 
   constructor(
     private readonly onFixedUpdate: (dt: number) => void,
-    private readonly onRealtimeUpdate: (rawDt: number, isHitStopped: boolean) => void,
+    private readonly onRealtimeUpdate: (rawDt: number, simTimeScale: number, renderAlpha: number) => void,
     private readonly onRender: () => void
   ) {}
 
@@ -29,7 +35,6 @@ export class GameLoop {
       const rawDt = Math.min(0.08, Math.max(0.0001, (now - this.lastTime) / 1000));
       this.lastTime = now;
 
-      // Exponential moving average FPS
       const instFps = 1 / rawDt;
       this.fpsSmoothed = this.fpsSmoothed * 0.92 + instFps * 0.08;
       this.frameCounter++;
@@ -39,12 +44,14 @@ export class GameLoop {
         this.hitStopRemaining = Math.max(0, this.hitStopRemaining - rawDt);
       }
 
-      // Real-time update always runs (camera shake decay, input buffering, UI transitions)
-      this.onRealtimeUpdate(rawDt, isHitStopped);
+      let timeScale = 1.0;
+      if (this.slowMoRemaining > 0) {
+        this.slowMoRemaining = Math.max(0, this.slowMoRemaining - rawDt);
+        timeScale = this.slowMoScale;
+      }
 
-      // Fixed-timestep simulation pauses cleanly during hit-stop (gives crisp 40-100ms impact freeze!)
       if (!isHitStopped) {
-        this.accumulator += rawDt;
+        this.accumulator += rawDt * timeScale;
         let steps = 0;
         while (this.accumulator >= this.fixedDt && steps < 4) {
           this.onFixedUpdate(this.fixedDt);
@@ -54,6 +61,8 @@ export class GameLoop {
         if (steps >= 4) this.accumulator = 0;
       }
 
+      const alpha = Math.max(0, Math.min(1, this.accumulator / this.fixedDt));
+      this.onRealtimeUpdate(rawDt, isHitStopped ? 0 : timeScale, alpha);
       this.onRender();
     };
     this.rafId = requestAnimationFrame(tick);
@@ -67,12 +76,13 @@ export class GameLoop {
     }
   }
 
-  /**
-   * Triggers a crisp hit-stop frame freeze (duration in seconds, e.g. 0.045 - 0.095s).
-   * Overlapping calls extend to the longest remaining freeze safely.
-   */
   public triggerHitStop(durationSeconds: number): void {
     this.hitStopRemaining = Math.max(this.hitStopRemaining, durationSeconds);
+  }
+
+  public triggerSlowMo(durationSeconds: number, scale = 0.24): void {
+    this.slowMoRemaining = Math.max(this.slowMoRemaining, durationSeconds);
+    this.slowMoScale = scale;
   }
 
   public getFps(): number {

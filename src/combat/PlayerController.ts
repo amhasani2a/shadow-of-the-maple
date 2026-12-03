@@ -1,18 +1,14 @@
 import * as THREE from 'three';
 import type { AudioEngine } from '../audio/AudioEngine';
-import type { LoadedAssets } from '../engine/AssetLoader';
 import type { CameraRig } from '../engine/CameraRig';
 import type { InputManager } from '../engine/InputManager';
-import {
-  createAnimatedSpriteTexture,
-  createHD2DSpriteMesh,
-  setSpriteAtlasFrame,
-} from '../engine/Shaders';
 import type { VfxPool } from '../engine/VfxPool';
-import type { InputSnapshot, PlayerStateName, PlayerUpgrades, SwordStance } from '../types';
+import { SamuraiModel3D } from '../models/SamuraiModel3D';
+import type { InputSnapshot, PerilousType, PlayerStateName, PlayerUpgrades, SwordStance } from '../types';
 import type { SpatialHash } from '../world/SpatialHash';
 import { getFootstepSurface, getTerrainHeight, isDeepWater } from '../world/TerrainHeight';
-import { WORLD_HALF_EXTENT } from '../world/WorldConfig';
+import { BOSS_ARENA, WORLD_HALF_EXTENT } from '../world/WorldConfig';
+import type { ProjectilePool } from './ProjectilePool';
 
 export interface ActiveSwingHitbox {
   id: number;
@@ -29,31 +25,29 @@ export interface ActiveSwingHitbox {
 }
 
 /**
- * Player Ronin Finite State Machine & Combat Controller
- * Features:
- *  - 8-dir movement & sprint
- *  - 3-hit light katana combo + Heavy guard-breaker
- *  - Perfect Parry / Deflect timing window + continuous Guard
- *  - Dodge Dash with invulnerability i-frames & sumi-e ghost afterimage
- *  - Wind vs Stone Sword Stance toggle
- *  - Posture & Stamina risk-reward economy
- *  - Deathblow Execution & Stealth Backstab
+ * True 3D Samurai Player FSM & Sekiro-Grade Combat Controller
+ * Fixes ALL audit exploits & elevates skill ceiling:
+ *  - Strictly 1 state transition per tick (zero heal-cancel / iframe-attack exploits!)
+ *  - Anti-Spam Parry Decay: spamming guard within 0.62s shrinks deflect window [1, 0.58, 0.30, 0.12, 0]
+ *  - No immortal 88% posture cap (high posture carries real risk!)
+ *  - Committed Heal Gourd sip (HP restores mid-animation at 0.24s!)
+ *  - Balanced Dodge i-frames (0.20s core window inside 0.34s dash) + Mikiri Counter vs Perilous 危 Thrusts!
+ *  - Raycast mouse aim + Target Lock-On facing + Shinobi Kunai throws!
+ *  - Smooth 144Hz interpolated 3D skeletal animation!
  */
 export class PlayerController {
-  public readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-  public readonly ghostMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  private readonly spriteTex: THREE.Texture;
-  private readonly frameMap: Record<string, number>;
-  private readonly frameCount: number;
+  public readonly model: SamuraiModel3D;
 
   public x = -54;
   public y = 1;
-  public z = 56;
+  public z = 60.5;
+  public prevX = -54;
+  public prevY = 1;
+  public prevZ = 60.5;
   public vx = 0;
   public vz = 0;
   public facingX = 1;
   public facingZ = 0;
-  public facingLeft = false;
 
   public state: PlayerStateName = 'IDLE';
   public stateTimer = 0;
@@ -67,60 +61,40 @@ export class PlayerController {
   public maxPosture = 100;
   public gourds = 3;
   public maxGourds = 3;
+  public kunai = 6;
+  public readonly maxKunai = 6;
 
   public activeSwing: ActiveSwingHitbox | null = null;
   private swingSerial = 1;
 
+  // Anti-spam Sekiro parry tracking
   private parryWindowTimer = 0;
+  private parrySpamCount = 0;
+  private timeSinceLastParryPress = 10;
+
   private iframeTimer = 0;
   private hitFlashTimer = 0;
   private staminaRegenDelay = 0;
   private postureDecayDelay = 0;
-  private runAnimTimer = 0;
   private footstepTimer = 0;
-  private ghostTimer = 0;
+  private healApplied = false;
+  private kunaiFired = false;
   private dodgeDirX = 1;
   private dodgeDirZ = 0;
   private upgrades: PlayerUpgrades;
 
-  // Squash & stretch visual juice
-  private scaleX = 1;
-  private scaleY = 1;
-
   constructor(
     scene: THREE.Scene,
-    assets: LoadedAssets,
     upgrades: PlayerUpgrades,
     private readonly audio: AudioEngine,
     private readonly vfx: VfxPool,
-    private readonly cameraRig: CameraRig
+    private readonly cameraRig: CameraRig,
+    private readonly projectiles: ProjectilePool
   ) {
     this.upgrades = upgrades;
-    const entry = assets.manifest.characters.player;
-    this.frameMap = entry.frames;
-    this.frameCount = entry.frameCount;
-    this.spriteTex = createAnimatedSpriteTexture(assets.characterTextures.player, this.frameCount);
-
-    this.mesh = createHD2DSpriteMesh(this.spriteTex, 3.25, 2.95, true);
-    scene.add(this.mesh);
-
-    // Pooled single dodge sumi-e ghost afterimage mesh
-    const ghostGeo = new THREE.PlaneGeometry(3.25, 2.95);
-    ghostGeo.translate(0, 2.95 * 0.48, 0);
-    const ghostMat = new THREE.MeshBasicMaterial({
-      map: this.spriteTex,
-      color: 0x3a4860,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.ghostMesh = new THREE.Mesh(ghostGeo, ghostMat);
-    this.ghostMesh.visible = false;
-    scene.add(this.ghostMesh);
-
+    this.model = new SamuraiModel3D('player', 1.0);
+    scene.add(this.model.root);
     this.applyUpgrades(upgrades, true);
-    this.setFrame('idle');
   }
 
   public applyUpgrades(upgrades: PlayerUpgrades, fullRefill = false): void {
@@ -134,6 +108,7 @@ export class PlayerController {
       this.stamina = this.maxStamina;
       this.posture = 0;
       this.gourds = this.maxGourds;
+      this.kunai = this.maxKunai;
     } else {
       this.hp = Math.min(this.maxHp, this.hp + 25);
       this.gourds = Math.min(this.maxGourds, this.gourds);
@@ -141,23 +116,26 @@ export class PlayerController {
   }
 
   public getAttackMultiplier(): number {
-    return 1 + this.upgrades.attackLevel * 0.18;
+    return 1 + this.upgrades.attackLevel * 0.16;
   }
 
   public getParryWindowDuration(): number {
-    return 0.23 + this.upgrades.parryLevel * 0.055;
+    return 0.21 + this.upgrades.parryLevel * 0.04;
   }
 
   public teleportTo(x: number, z: number): void {
     this.x = x;
     this.z = z;
     this.y = getTerrainHeight(x, z);
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevZ = this.z;
     this.vx = 0;
     this.vz = 0;
     this.state = 'IDLE';
     this.stateTimer = 0;
     this.activeSwing = null;
-    this.syncMesh();
+    this.model.root.position.set(this.x, this.y, this.z);
   }
 
   public restAtShrine(): void {
@@ -165,6 +143,8 @@ export class PlayerController {
     this.stamina = this.maxStamina;
     this.posture = 0;
     this.gourds = this.maxGourds;
+    this.kunai = this.maxKunai;
+    this.parrySpamCount = 0;
     this.state = 'IDLE';
     this.stateTimer = 0;
     this.activeSwing = null;
@@ -174,6 +154,10 @@ export class PlayerController {
 
   public isInvulnerable(): boolean {
     return this.iframeTimer > 0 || this.state === 'EXECUTION' || this.state === 'DEAD';
+  }
+
+  public isDodging(): boolean {
+    return this.state === 'DODGE' && this.stateTimer < 0.24;
   }
 
   public isPerfectParryActive(): boolean {
@@ -190,42 +174,40 @@ export class PlayerController {
     const dist = Math.hypot(dx, dz) || 1;
     this.facingX = dx / dist;
     this.facingZ = dz / dist;
-    if (Math.abs(this.facingX) > 0.08) this.facingLeft = this.facingX < 0;
 
-    // Dash smoothly right up to target
-    this.x = targetX - this.facingX * 1.45;
-    this.z = targetZ - this.facingZ * 1.45;
+    this.x = targetX - this.facingX * 1.35;
+    this.z = targetZ - this.facingZ * 1.35;
     this.y = getTerrainHeight(this.x, this.z);
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevZ = this.z;
     this.vx = 0;
     this.vz = 0;
     this.state = 'EXECUTION';
     this.stateTimer = 0;
-    this.iframeTimer = 0.55;
+    this.iframeTimer = 0.65;
     this.activeSwing = null;
-    this.hp = Math.min(this.maxHp, this.hp + 18); // Small blood-resolve heal on Deathblow!
-    this.scaleX = 1.24;
-    this.scaleY = 0.86;
-    this.setFrame('heavy');
+    this.hp = Math.min(this.maxHp, this.hp + 18);
+    this.model.pulseSquash(1.22, 0.86);
 
     const yaw = Math.atan2(this.facingX, this.facingZ) - Math.PI / 2;
-    this.vfx.spawnSlashArc(this.x + this.facingX * 0.9, this.y, this.z + this.facingZ * 0.9, yaw, 1.45, 0xfff0d0, 0xe81e14, 0.34);
+    this.vfx.spawnSlashArc(this.x + this.facingX * 0.9, this.y, this.z + this.facingZ * 0.9, yaw, 1.5, 0xfff0d0, 0xe81e14, 0.36);
     this.vfx.spawnInkSplatter(targetX, this.y, targetZ, this.facingX, this.facingZ, true);
-    this.vfx.spawnShockwave(targetX, this.y, targetZ, 0xe8281c, 0.4, 4.8, 0.36);
+    this.vfx.spawnShockwave(targetX, this.y, targetZ, 0xe8281c, 0.4, 5.2, 0.42);
   }
 
   /**
-   * Resolves incoming melee/arrow hit against Player:
-   * Returns 'perfect_parry' | 'blocked' | 'dodged' | 'hit'
+   * Resolves incoming enemy attack against player.
+   * Supports Perilous 危 (unblockable/unparriable Sweep & Thrust) AND Mikiri Counter when dodging into a Thrust!
    */
   public receiveIncomingAttack(
     damage: number,
     postureDamage: number,
     fromX: number,
     fromZ: number,
-    isUnblockable = false
-  ): 'perfect_parry' | 'blocked' | 'dodged' | 'hit' {
+    perilous: PerilousType = 'none'
+  ): 'mikiri' | 'perfect_parry' | 'blocked' | 'dodged' | 'hit' {
     if (this.state === 'DEAD') return 'dodged';
-    if (this.isInvulnerable()) return 'dodged';
 
     const dx = this.x - fromX;
     const dz = this.z - fromZ;
@@ -233,28 +215,46 @@ export class PlayerController {
     const pushX = dx / len;
     const pushZ = dz / len;
 
-    // 1. Perfect Parry (works even against heavy strikes with crisp timing!)
-    if (this.isPerfectParryActive()) {
+    // 1. MIKIRI COUNTER! Dodging toward an incoming Perilous (危) Thrust pins the enemy blade!
+    if (perilous === 'thrust' && this.isDodging()) {
+      const towardEnemyDot = this.dodgeDirX * (-pushX) + this.dodgeDirZ * (-pushZ);
+      if (towardEnemyDot > 0.25) {
+        this.state = 'PARRY_SUCCESS';
+        this.stateTimer = 0;
+        this.iframeTimer = 0.35;
+        this.stamina = Math.min(this.maxStamina, this.stamina + 25);
+        this.parrySpamCount = 0;
+        this.model.pulseSquash(1.2, 0.85);
+        return 'mikiri';
+      }
+    }
+
+    if (this.isInvulnerable()) return 'dodged';
+
+    const isUnblockable = perilous !== 'none';
+
+    // 2. Perfect Parry (disabled on Perilous 危 attacks so player MUST read & dodge/Mikiri!)
+    if (!isUnblockable && this.isPerfectParryActive()) {
       this.state = 'PARRY_SUCCESS';
       this.stateTimer = 0;
-      this.parryWindowTimer = 0.16; // Chain-parry window stays responsive for rapid combos!
-      this.posture = Math.min(this.maxPosture * 0.88, this.posture + postureDamage * 0.22); // Never posture-breaks on perfect deflect!
-      this.stamina = Math.min(this.maxStamina, this.stamina + 14);
-      this.postureDecayDelay = 0.9;
+      this.parrySpamCount = 0; // Clean deflect resets spam penalty!
+      this.parryWindowTimer = 0.14;
+      // Realistic posture gain without immortal 88% cap! (Clamped to 96% on deflect so a perfect deflect won't break you, but 1 missed guard WILL!)
+      this.posture = Math.min(this.maxPosture * 0.96, this.posture + postureDamage * 0.34);
+      this.stamina = Math.min(this.maxStamina, this.stamina + 12);
+      this.postureDecayDelay = 0.95;
       this.hitFlashTimer = 0.12;
-      this.scaleX = 1.18;
-      this.scaleY = 0.9;
-      this.vx = pushX * 2.5;
-      this.vz = pushZ * 2.5;
-      this.setFrame('guard');
+      this.model.pulseSquash(1.16, 0.9);
+      this.vx = pushX * 2.4;
+      this.vz = pushZ * 2.4;
       return 'perfect_parry';
     }
 
-    // 2. Standard Block (if holding guard & attack is not unblockable)
-    if (this.isGuarding() && !isUnblockable) {
-      this.stamina = Math.max(0, this.stamina - postureDamage * 0.72);
-      this.posture = Math.min(this.maxPosture, this.posture + postureDamage * 0.78);
-      this.staminaRegenDelay = 0.75;
+    // 3. Standard Guard Block (Perilous 危 shatters guard!)
+    if (!isUnblockable && this.isGuarding()) {
+      this.stamina = Math.max(0, this.stamina - postureDamage * 0.78);
+      this.posture = Math.min(this.maxPosture, this.posture + postureDamage * 0.85);
+      this.staminaRegenDelay = 0.8;
       this.postureDecayDelay = 1.6;
       this.vx = pushX * 5.2;
       this.vz = pushZ * 5.2;
@@ -265,94 +265,87 @@ export class PlayerController {
       if (this.posture >= this.maxPosture) {
         this.state = 'STAGGERED';
         this.stateTimer = 0;
-        this.posture = this.maxPosture * 0.6;
+        this.posture = this.maxPosture * 0.55;
         this.audio.playPostureBreak();
-        this.setFrame('hurt');
       }
       return 'blocked';
     }
 
-    // 3. Stone Stance Heavy Hyper-Armor reduces damage slightly and avoids flinch
-    const hyperArmor = this.state === 'HEAVY_ATTACK' && this.stance === 'stone';
-    const actualDmg = hyperArmor ? Math.round(damage * 0.65) : damage;
+    // 4. Direct Hit (Stone Stance Heavy has poise/hyper-armor unless Perilous!)
+    const hyperArmor = !isUnblockable && this.state === 'HEAVY_ATTACK' && this.stance === 'stone';
+    const actualDmg = hyperArmor ? Math.round(damage * 0.68) : damage;
 
     this.hp = Math.max(0, this.hp - actualDmg);
-    this.posture = Math.min(this.maxPosture, this.posture + postureDamage * 0.5);
+    this.posture = Math.min(this.maxPosture, this.posture + postureDamage * 0.58);
     this.postureDecayDelay = 1.8;
     this.hitFlashTimer = 0.16;
-    this.activeSwing = hyperArmor ? this.activeSwing : null;
+    if (!hyperArmor) this.activeSwing = null;
 
-    this.vfx.spawnInkSplatter(this.x, this.y, this.z, pushX, pushZ, actualDmg >= 24);
-    this.audio.playHit(actualDmg >= 24, true);
-    this.cameraRig.addShake(actualDmg >= 24 ? 0.68 : 0.42, pushX, pushZ, 0.55);
+    this.vfx.spawnInkSplatter(this.x, this.y, this.z, pushX, pushZ, actualDmg >= 22 || isUnblockable);
+    this.audio.playHit(actualDmg >= 22 || isUnblockable, true);
+    this.cameraRig.addShake(isUnblockable ? 0.78 : actualDmg >= 22 ? 0.6 : 0.42, pushX, pushZ, 0.55);
 
     if (this.hp <= 0) {
       this.state = 'DEAD';
       this.stateTimer = 0;
       this.activeSwing = null;
-      this.setFrame('hurt');
       return 'hit';
     }
 
     if (!hyperArmor) {
       this.state = 'HURT';
       this.stateTimer = 0;
-      this.vx = pushX * 7.5;
-      this.vz = pushZ * 7.5;
-      this.scaleX = 0.86;
-      this.scaleY = 1.14;
-      this.setFrame('hurt');
+      this.vx = pushX * (isUnblockable ? 9.5 : 7.2);
+      this.vz = pushZ * (isUnblockable ? 9.5 : 7.2);
+      this.model.pulseSquash(0.84, 1.15);
     }
 
     return 'hit';
   }
 
-  public update(dt: number, input: InputSnapshot, inputMgr: InputManager, spatialHash: SpatialHash): void {
+  public update(
+    dt: number,
+    input: InputSnapshot,
+    inputMgr: InputManager,
+    spatialHash: SpatialHash,
+    lockTarget: { x: number; z: number } | null,
+    bossArenaSealed: boolean
+  ): void {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevZ = this.z;
+
     this.stateTimer += dt;
+    this.timeSinceLastParryPress += dt;
     if (this.parryWindowTimer > 0) this.parryWindowTimer = Math.max(0, this.parryWindowTimer - dt);
     if (this.iframeTimer > 0) this.iframeTimer = Math.max(0, this.iframeTimer - dt);
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.staminaRegenDelay > 0) this.staminaRegenDelay = Math.max(0, this.staminaRegenDelay - dt);
     if (this.postureDecayDelay > 0) this.postureDecayDelay = Math.max(0, this.postureDecayDelay - dt);
 
-    // Smooth squash & stretch return to (1, 1)
-    this.scaleX += (1 - this.scaleX) * Math.min(1, dt * 14);
-    this.scaleY += (1 - this.scaleY) * Math.min(1, dt * 14);
-
-    // Fade dodge ghost afterimage
-    if (this.ghostTimer > 0) {
-      this.ghostTimer = Math.max(0, this.ghostTimer - dt);
-      this.ghostMesh.material.opacity = (this.ghostTimer / 0.24) * 0.52;
-      this.ghostMesh.visible = this.ghostTimer > 0;
-    }
-
-    // Regenerate stamina & recover posture (holding Guard speeds up Posture recovery, just like Sekiro!)
     if (this.staminaRegenDelay <= 0 && this.state !== 'SPRINT' && this.state !== 'DODGE') {
       const rate = this.isGuarding() ? 18 : 34;
       this.stamina = Math.min(this.maxStamina, this.stamina + rate * dt);
     }
     if (this.postureDecayDelay <= 0 && this.posture > 0) {
-      const rate = this.isGuarding() ? 28 : 14;
+      const rate = this.isGuarding() ? 26 : 14;
       this.posture = Math.max(0, this.posture - rate * dt);
     }
 
     if (this.state === 'DEAD') {
       this.vx *= Math.exp(-8 * dt);
       this.vz *= Math.exp(-8 * dt);
-      this.mesh.rotation.z = Math.min(1.32, this.mesh.rotation.z + dt * 4.5);
-      this.syncMesh();
       return;
     }
-    this.mesh.rotation.z = 0;
 
-    // Switch sword stance anytime outside hard lock
+    // Stance switch is free outside Execution
     if (inputMgr.consumeBuffer('stance') && this.state !== 'EXECUTION') {
       this.stance = this.stance === 'wind' ? 'stone' : 'wind';
       this.vfx.spawnShockwave(this.x, this.y, this.z, this.stance === 'wind' ? 0xcceeff : 0xffb852, 0.3, 2.4, 0.26);
       this.audio.playSlash(this.stance === 'stone', this.stance);
     }
 
-    // State-specific logic
+    // ============ STRICT SINGLE-ACTION TRANSITION PER TICK (Fixes Critique 1.1!) ============
     const canAct =
       this.state === 'IDLE' ||
       this.state === 'MOVE' ||
@@ -360,81 +353,103 @@ export class PlayerController {
       this.state === 'GUARD' ||
       this.state === 'PARRY_SUCCESS';
 
-    // Heal gourd check
-    if (canAct && this.gourds > 0 && this.hp < this.maxHp && inputMgr.consumeBuffer('heal')) {
-      this.gourds--;
-      this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.48));
-      this.state = 'HEAL';
-      this.stateTimer = 0;
-      this.vx *= 0.2;
-      this.vz *= 0.2;
-      this.vfx.spawnShockwave(this.x, this.y, this.z, 0x76e088, 0.3, 3.2, 0.42);
-      this.audio.playScrollPickup();
-      this.setFrame('idle');
-    }
-
-    // Parry / Guard entry (can cancel late attack recovery for crisp Sekiro responsiveness!)
-    const canParryCancel =
+    const canCancel =
       canAct ||
       ((this.state === 'ATTACK_1' || this.state === 'ATTACK_2' || this.state === 'ATTACK_3') && this.stateTimer > 0.20);
 
-    if (canParryCancel && inputMgr.consumeBuffer('parry')) {
+    const stanceSpeed = this.stance === 'wind' ? 0.86 : 1.05;
+    const staminaCostMul = this.stance === 'wind' ? 0.85 : 1.08;
+
+    let transitioned = false;
+
+    // Priority 1: Parry / Guard (with Sekiro Anti-Spam Penalty — Fixes Critique 1.2!)
+    if (!transitioned && canCancel && inputMgr.consumeBuffer('parry')) {
+      const spamMultipliers = [1.0, 0.58, 0.30, 0.12, 0.0];
+      if (this.timeSinceLastParryPress < 0.62) {
+        this.parrySpamCount = Math.min(4, this.parrySpamCount + 1);
+      } else {
+        this.parrySpamCount = 0;
+      }
+      this.timeSinceLastParryPress = 0;
+      this.parryWindowTimer = this.getParryWindowDuration() * spamMultipliers[this.parrySpamCount];
+
       this.state = 'GUARD';
       this.stateTimer = 0;
       this.activeSwing = null;
-      this.parryWindowTimer = this.getParryWindowDuration();
-      this.scaleX = 1.1;
-      this.scaleY = 0.93;
-      this.setFrame('guard');
+      this.model.pulseSquash(1.08, 0.94);
+      transitioned = true;
     }
 
-    // Dodge Dash entry (can also cancel attack recovery)
-    const canDodgeCancel =
-      canAct ||
-      ((this.state === 'ATTACK_1' || this.state === 'ATTACK_2' || this.state === 'ATTACK_3') && this.stateTimer > 0.22);
-
-    if (canDodgeCancel && this.stamina >= 18 && inputMgr.consumeBuffer('dodge')) {
-      this.stamina -= 18;
-      this.staminaRegenDelay = 0.45;
+    // Priority 2: Dodge Dash (24 stamina, crisp 0.20s core i-frames inside 0.34s dash)
+    if (!transitioned && canCancel && this.stamina >= 24 && inputMgr.consumeBuffer('dodge')) {
+      this.stamina -= 24;
+      this.staminaRegenDelay = 0.52;
       this.state = 'DODGE';
       this.stateTimer = 0;
       this.activeSwing = null;
-      this.iframeTimer = 0.28;
+      this.iframeTimer = 0.21;
 
       const mvLen = Math.hypot(input.moveX, input.moveZ);
       this.dodgeDirX = mvLen > 0.15 ? input.moveX / mvLen : this.facingX;
       this.dodgeDirZ = mvLen > 0.15 ? input.moveZ / mvLen : this.facingZ;
       this.facingX = this.dodgeDirX;
       this.facingZ = this.dodgeDirZ;
-      if (Math.abs(this.facingX) > 0.08) this.facingLeft = this.facingX < 0;
 
-      // Leave crisp sumi-e ghost afterimage at dash origin!
-      this.ghostMesh.position.set(this.x, this.y, this.z);
-      this.ghostMesh.visible = true;
-      this.ghostTimer = 0.24;
-
-      this.scaleX = 1.24;
-      this.scaleY = 0.84;
+      this.model.pulseSquash(1.22, 0.84);
       this.vfx.spawnDustPuff(this.x, this.y, this.z, 8);
       this.audio.playDodge();
-      this.setFrame('run1');
+      transitioned = true;
     }
 
-    // Combat Attack Entry & 3-Hit Combo Chaining
-    const stanceSpeed = this.stance === 'wind' ? 0.86 : 1.05;
-    const staminaCostMul = this.stance === 'wind' ? 0.84 : 1.08;
-
-    if (canAct && inputMgr.consumeBuffer('heavy') && this.stamina >= 24) {
-      this.startAttack('HEAVY_ATTACK', input, 24 * staminaCostMul);
-    } else if (canAct && inputMgr.consumeBuffer('light') && this.stamina >= 11) {
-      this.startAttack('ATTACK_1', input, 11 * staminaCostMul);
-    } else if (this.state === 'ATTACK_1' && this.stateTimer >= 0.20 * stanceSpeed && inputMgr.consumeBuffer('light') && this.stamina >= 11) {
-      this.startAttack('ATTACK_2', input, 11 * staminaCostMul);
-    } else if (this.state === 'ATTACK_2' && this.stateTimer >= 0.21 * stanceSpeed && inputMgr.consumeBuffer('light') && this.stamina >= 13) {
-      this.startAttack('ATTACK_3', input, 13 * staminaCostMul);
+    // Priority 3: Committed Heal Gourd (restores HP at 0.24s mid-sip — zero instant-heal exploit!)
+    if (!transitioned && canAct && this.gourds > 0 && this.hp < this.maxHp && inputMgr.consumeBuffer('heal')) {
+      this.state = 'HEAL';
+      this.stateTimer = 0;
+      this.healApplied = false;
+      this.activeSwing = null;
+      this.vx *= 0.2;
+      this.vz *= 0.2;
+      transitioned = true;
     }
 
-    // Update current state behavior
+    // Priority 4: Shinobi Kunai Ranged Throw!
+    if (!transitioned && canAct && this.kunai > 0 && inputMgr.consumeBuffer('kunai')) {
+      this.state = 'KUNAI';
+      this.stateTimer = 0;
+      this.kunaiFired = false;
+      this.activeSwing = null;
+      this.orientForCombat(input, lockTarget);
+      transitioned = true;
+    }
+
+    // Priority 5: Heavy Guard-Breaker & 3-Hit Light Combo Chain
+    if (!transitioned && canAct && inputMgr.consumeBuffer('heavy') && this.stamina >= 24) {
+      this.startAttack('HEAVY_ATTACK', input, lockTarget, 24 * staminaCostMul);
+      transitioned = true;
+    } else if (!transitioned && canAct && inputMgr.consumeBuffer('light') && this.stamina >= 11) {
+      this.startAttack('ATTACK_1', input, lockTarget, 11 * staminaCostMul);
+      transitioned = true;
+    } else if (
+      !transitioned &&
+      this.state === 'ATTACK_1' &&
+      this.stateTimer >= 0.20 * stanceSpeed &&
+      inputMgr.consumeBuffer('light') &&
+      this.stamina >= 11
+    ) {
+      this.startAttack('ATTACK_2', input, lockTarget, 11 * staminaCostMul);
+      transitioned = true;
+    } else if (
+      !transitioned &&
+      this.state === 'ATTACK_2' &&
+      this.stateTimer >= 0.21 * stanceSpeed &&
+      inputMgr.consumeBuffer('light') &&
+      this.stamina >= 13
+    ) {
+      this.startAttack('ATTACK_3', input, lockTarget, 13 * staminaCostMul);
+      transitioned = true;
+    }
+
+    // ============ UPDATE ACTIVE STATE ============
     switch (this.state) {
       case 'IDLE':
       case 'MOVE':
@@ -446,19 +461,23 @@ export class PlayerController {
             this.stamina = Math.max(0, this.stamina - 18 * dt);
             this.staminaRegenDelay = 0.4;
           }
-          const baseSpd = this.stance === 'wind' ? 8.6 : 7.5;
-          const spd = isSprint ? baseSpd * 1.46 : baseSpd;
+          const baseSpd = this.stance === 'wind' ? 8.4 : 7.4;
+          const spd = isSprint ? baseSpd * 1.44 : baseSpd;
           this.vx += (input.moveX * spd - this.vx) * Math.min(1, dt * 16);
           this.vz += (input.moveZ * spd - this.vz) * Math.min(1, dt * 16);
 
-          this.facingX = input.moveX / mvLen;
-          this.facingZ = input.moveZ / mvLen;
-          if (Math.abs(this.facingX) > 0.08) this.facingLeft = this.facingX < 0;
+          if (lockTarget && !isSprint) {
+            const ldx = lockTarget.x - this.x;
+            const ldz = lockTarget.z - this.z;
+            const ld = Math.hypot(ldx, ldz) || 1;
+            this.facingX = ldx / ld;
+            this.facingZ = ldz / ld;
+          } else {
+            this.facingX = input.moveX / mvLen;
+            this.facingZ = input.moveZ / mvLen;
+          }
 
           this.state = isSprint ? 'SPRINT' : 'MOVE';
-          this.runAnimTimer += dt * (isSprint ? 10.5 : 7.2);
-          this.setFrame(Math.floor(this.runAnimTimer) % 2 === 0 ? 'run1' : 'run2');
-
           this.footstepTimer -= dt * (isSprint ? 1.45 : 1.0);
           if (this.footstepTimer <= 0) {
             this.footstepTimer = 0.34;
@@ -469,7 +488,13 @@ export class PlayerController {
           this.vx *= Math.exp(-18 * dt);
           this.vz *= Math.exp(-18 * dt);
           this.state = 'IDLE';
-          this.setFrame('idle');
+          if (lockTarget) {
+            const ldx = lockTarget.x - this.x;
+            const ldz = lockTarget.z - this.z;
+            const ld = Math.hypot(ldx, ldz) || 1;
+            this.facingX = ldx / ld;
+            this.facingZ = ldz / ld;
+          }
         }
         break;
       }
@@ -477,15 +502,19 @@ export class PlayerController {
       case 'GUARD': {
         this.vx *= Math.exp(-14 * dt);
         this.vz *= Math.exp(-14 * dt);
-        // Slow defensive walk while guarding
         const mvLen = Math.hypot(input.moveX, input.moveZ);
         if (mvLen > 0.1) {
           this.vx = input.moveX * 2.8;
           this.vz = input.moveZ * 2.8;
-          if (Math.abs(input.moveX) > 0.15) this.facingLeft = input.moveX < 0;
         }
-        this.setFrame('guard');
-        if (!input.guardHeld && this.stateTimer >= 0.16) {
+        if (lockTarget) {
+          const ldx = lockTarget.x - this.x;
+          const ldz = lockTarget.z - this.z;
+          const ld = Math.hypot(ldx, ldz) || 1;
+          this.facingX = ldx / ld;
+          this.facingZ = ldz / ld;
+        }
+        if (!input.guardHeld && this.stateTimer >= 0.18) {
           this.state = 'IDLE';
           this.stateTimer = 0;
         }
@@ -495,7 +524,6 @@ export class PlayerController {
       case 'PARRY_SUCCESS': {
         this.vx *= Math.exp(-12 * dt);
         this.vz *= Math.exp(-12 * dt);
-        this.setFrame('guard');
         if (this.stateTimer >= 0.18) {
           this.state = input.guardHeld ? 'GUARD' : 'IDLE';
           this.stateTimer = 0;
@@ -504,12 +532,11 @@ export class PlayerController {
       }
 
       case 'DODGE': {
-        const dashSpd = this.stance === 'wind' ? 19.5 : 17.5;
-        const decay = 1 - Math.min(1, this.stateTimer / 0.28);
-        this.vx = this.dodgeDirX * dashSpd * (0.45 + 0.55 * decay);
-        this.vz = this.dodgeDirZ * dashSpd * (0.45 + 0.55 * decay);
-        this.setFrame(this.stateTimer < 0.14 ? 'run1' : 'run2');
-        if (this.stateTimer >= 0.28) {
+        const dashSpd = this.stance === 'wind' ? 18.5 : 16.5;
+        const decay = 1 - Math.min(1, this.stateTimer / 0.34);
+        this.vx = this.dodgeDirX * dashSpd * (0.28 + 0.72 * decay);
+        this.vz = this.dodgeDirZ * dashSpd * (0.28 + 0.72 * decay);
+        if (this.stateTimer >= 0.34) {
           this.state = 'IDLE';
           this.stateTimer = 0;
         }
@@ -522,13 +549,12 @@ export class PlayerController {
       case 'HEAVY_ATTACK': {
         const isHeavy = this.state === 'HEAVY_ATTACK';
         const isThird = this.state === 'ATTACK_3';
-        const windup = (isHeavy ? 0.19 : 0.08) * stanceSpeed;
-        const activeEnd = (isHeavy ? 0.34 : isThird ? 0.24 : 0.20) * stanceSpeed;
-        const totalDur = (isHeavy ? 0.52 : isThird ? 0.40 : 0.32) * stanceSpeed;
+        const windup = (isHeavy ? 0.20 : 0.08) * stanceSpeed;
+        const activeEnd = (isHeavy ? 0.35 : isThird ? 0.25 : 0.21) * stanceSpeed;
+        const totalDur = (isHeavy ? 0.54 : isThird ? 0.42 : 0.34) * stanceSpeed;
 
-        // Forward martial lunge impulse during slash strike!
         if (this.stateTimer < activeEnd) {
-          const lunge = isHeavy ? 9.2 : isThird ? 8.0 : 5.8;
+          const lunge = isHeavy ? 8.8 : isThird ? 7.6 : 5.4;
           this.vx = this.facingX * lunge * (1 - this.stateTimer / activeEnd);
           this.vz = this.facingZ * lunge * (1 - this.stateTimer / activeEnd);
         } else {
@@ -536,7 +562,6 @@ export class PlayerController {
           this.vz *= Math.exp(-16 * dt);
         }
 
-        // Open active hitbox + spawn GLSL slash trail right when blade swings!
         if (this.stateTimer >= windup && this.stateTimer <= activeEnd && !this.activeSwing) {
           const atkMul = this.getAttackMultiplier();
           const stoneDmgMul = this.stance === 'stone' ? 1.18 : 1.0;
@@ -545,14 +570,15 @@ export class PlayerController {
           const baseDmg = isHeavy ? 38 : isThird ? 28 : 19;
           const basePosture = isHeavy ? 48 : isThird ? 26 : 16;
 
+          // Fair forward sword arc (~145° front cone, no 360° behind-back cheese!)
           this.activeSwing = {
             id: this.swingSerial++,
             x: this.x,
             z: this.z,
             dirX: this.facingX,
             dirZ: this.facingZ,
-            range: isHeavy ? 4.35 : isThird ? 4.0 : 3.55,
-            arcCos: isHeavy ? -0.15 : 0.05, // Wide 170°–200° sweeping katana arc!
+            range: isHeavy ? 4.2 : isThird ? 3.85 : 3.45,
+            arcCos: isHeavy ? 0.12 : 0.28,
             damage: Math.round(baseDmg * atkMul * stoneDmgMul),
             postureDamage: Math.round(basePosture * stonePostureMul),
             isHeavy: isHeavy || isThird,
@@ -573,16 +599,13 @@ export class PlayerController {
             isHeavy ? 0.28 : 0.20
           );
           this.audio.playSlash(isHeavy || isThird, this.stance);
-          this.scaleX = isHeavy ? 1.2 : 1.12;
-          this.scaleY = isHeavy ? 0.88 : 0.94;
+          this.model.pulseSquash(isHeavy ? 1.18 : 1.1, isHeavy ? 0.88 : 0.94);
         }
 
         if (this.activeSwing) {
           this.activeSwing.x = this.x;
           this.activeSwing.z = this.z;
-          if (this.stateTimer > activeEnd) {
-            this.activeSwing = null;
-          }
+          if (this.stateTimer > activeEnd) this.activeSwing = null;
         }
 
         if (this.stateTimer >= totalDur) {
@@ -593,21 +616,43 @@ export class PlayerController {
         break;
       }
 
-      case 'EXECUTION': {
-        this.vx *= Math.exp(-16 * dt);
-        this.vz *= Math.exp(-16 * dt);
-        this.setFrame('heavy');
-        if (this.stateTimer >= 0.44) {
+      case 'HEAL': {
+        this.vx *= Math.exp(-14 * dt);
+        this.vz *= Math.exp(-14 * dt);
+        if (!this.healApplied && this.stateTimer >= 0.24) {
+          this.healApplied = true;
+          this.gourds = Math.max(0, this.gourds - 1);
+          this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.48));
+          this.vfx.spawnShockwave(this.x, this.y, this.z, 0x76e088, 0.3, 3.2, 0.42);
+          this.audio.playScrollPickup();
+        }
+        if (this.stateTimer >= 0.52) {
           this.state = 'IDLE';
           this.stateTimer = 0;
         }
         break;
       }
 
-      case 'HEAL': {
+      case 'KUNAI': {
         this.vx *= Math.exp(-14 * dt);
         this.vz *= Math.exp(-14 * dt);
-        if (this.stateTimer >= 0.36) {
+        if (!this.kunaiFired && this.stateTimer >= 0.08) {
+          this.kunaiFired = true;
+          this.kunai = Math.max(0, this.kunai - 1);
+          this.projectiles.spawnKunai(this.x, this.z, this.facingX, this.facingZ, Math.round(22 * this.getAttackMultiplier()));
+          this.audio.playKunaiThrow();
+        }
+        if (this.stateTimer >= 0.24) {
+          this.state = 'IDLE';
+          this.stateTimer = 0;
+        }
+        break;
+      }
+
+      case 'EXECUTION': {
+        this.vx *= Math.exp(-16 * dt);
+        this.vz *= Math.exp(-16 * dt);
+        if (this.stateTimer >= 0.50) {
           this.state = 'IDLE';
           this.stateTimer = 0;
         }
@@ -627,7 +672,7 @@ export class PlayerController {
       case 'STAGGERED': {
         this.vx *= Math.exp(-9 * dt);
         this.vz *= Math.exp(-9 * dt);
-        if (this.stateTimer >= 0.68) {
+        if (this.stateTimer >= 0.72) {
           this.state = 'IDLE';
           this.stateTimer = 0;
         }
@@ -635,7 +680,7 @@ export class PlayerController {
       }
     }
 
-    // Integrate movement & enforce SpatialHash + Riverbank + World Bounds collisions
+    // Integrate movement & enforce SpatialHash + Riverbank + Sealed Boss Arena + World Bounds
     const nextX = Math.max(-WORLD_HALF_EXTENT, Math.min(WORLD_HALF_EXTENT, this.x + this.vx * dt));
     const nextZ = Math.max(-WORLD_HALF_EXTENT, Math.min(WORLD_HALF_EXTENT, this.z + this.vz * dt));
 
@@ -644,18 +689,56 @@ export class PlayerController {
       this.x = resolved.x;
       this.z = resolved.z;
     } else {
-      // Slide cleanly along riverbank
       if (!isDeepWater(nextX, this.z)) this.x = nextX;
       else if (!isDeepWater(this.x, nextZ)) this.z = nextZ;
     }
 
+    // Keep player inside Boss Arena when crimson fog barrier is sealed!
+    if (bossArenaSealed) {
+      const adx = this.x - BOSS_ARENA.x;
+      const adz = this.z - BOSS_ARENA.z;
+      const ad = Math.hypot(adx, adz);
+      if (ad > BOSS_ARENA.radius - 1.2) {
+        this.x = BOSS_ARENA.x + (adx / ad) * (BOSS_ARENA.radius - 1.2);
+        this.z = BOSS_ARENA.z + (adz / ad) * (BOSS_ARENA.radius - 1.2);
+      }
+    }
+
     this.y = getTerrainHeight(this.x, this.z);
-    this.syncMesh();
+  }
+
+  private orientForCombat(input: InputSnapshot, lockTarget: { x: number; z: number } | null): void {
+    if (lockTarget) {
+      const dx = lockTarget.x - this.x;
+      const dz = lockTarget.z - this.z;
+      const d = Math.hypot(dx, dz) || 1;
+      this.facingX = dx / d;
+      this.facingZ = dz / d;
+      return;
+    }
+    const mvLen = Math.hypot(input.moveX, input.moveZ);
+    if (mvLen > 0.15) {
+      this.facingX = input.moveX / mvLen;
+      this.facingZ = input.moveZ / mvLen;
+    } else if (input.hasRecentPointerAim) {
+      const aim = this.cameraRig.raycastGroundAim(
+        input.pointerNdcX,
+        input.pointerNdcY,
+        this.x,
+        this.y,
+        this.z
+      );
+      if (aim) {
+        this.facingX = aim.dx;
+        this.facingZ = aim.dz;
+      }
+    }
   }
 
   private startAttack(
     atkState: 'ATTACK_1' | 'ATTACK_2' | 'ATTACK_3' | 'HEAVY_ATTACK',
     input: InputSnapshot,
+    lockTarget: { x: number; z: number } | null,
     staminaCost: number
   ): void {
     this.stamina = Math.max(0, this.stamina - staminaCost);
@@ -663,41 +746,50 @@ export class PlayerController {
     this.state = atkState;
     this.stateTimer = 0;
     this.activeSwing = null;
+    this.orientForCombat(input, lockTarget);
+  }
 
-    // Face movement direction (or aim cursor if standing still)
-    const mvLen = Math.hypot(input.moveX, input.moveZ);
-    if (mvLen > 0.15) {
-      this.facingX = input.moveX / mvLen;
-      this.facingZ = input.moveZ / mvLen;
-    } else if (input.hasPointerAim) {
-      this.facingX = input.aimDirX;
-      this.facingZ = input.aimDirZ;
+  /**
+   * 144Hz-smooth interpolated 3D position & skeletal animation update
+   */
+  public renderSync(rawDt: number, renderAlpha: number): void {
+    const ix = this.prevX + (this.x - this.prevX) * renderAlpha;
+    const iy = this.prevY + (this.y - this.prevY) * renderAlpha;
+    const iz = this.prevZ + (this.z - this.prevZ) * renderAlpha;
+    this.model.root.position.set(ix, iy, iz);
+
+    // Map FSM state to smooth 3D skeletal pose
+    let pose: Parameters<SamuraiModel3D['animate']>[3] = 'idle';
+    let prog = 0;
+    switch (this.state) {
+      case 'MOVE': pose = 'walk'; break;
+      case 'SPRINT': pose = 'sprint'; break;
+      case 'ATTACK_1': pose = 'attack1'; prog = this.stateTimer / 0.34; break;
+      case 'ATTACK_2': pose = 'attack2'; prog = this.stateTimer / 0.34; break;
+      case 'ATTACK_3': pose = 'attack3'; prog = this.stateTimer / 0.42; break;
+      case 'HEAVY_ATTACK': pose = 'heavy'; prog = this.stateTimer / 0.54; break;
+      case 'GUARD': pose = 'guard'; break;
+      case 'PARRY_SUCCESS': pose = 'parry'; prog = this.stateTimer / 0.18; break;
+      case 'DODGE': pose = 'dodge'; prog = this.stateTimer / 0.34; break;
+      case 'EXECUTION': pose = 'execution'; prog = this.stateTimer / 0.50; break;
+      case 'HEAL': pose = 'heal'; prog = this.stateTimer / 0.52; break;
+      case 'KUNAI': pose = 'attack1'; prog = this.stateTimer / 0.24; break;
+      case 'HURT': pose = 'hurt'; prog = this.stateTimer / 0.26; break;
+      case 'STAGGERED': pose = 'staggered'; break;
+      case 'DEAD': pose = 'dead'; prog = this.stateTimer / 0.6; break;
+      default: pose = 'idle';
     }
-    if (Math.abs(this.facingX) > 0.08) this.facingLeft = this.facingX < 0;
 
-    if (atkState === 'ATTACK_1') this.setFrame('slash1');
-    else if (atkState === 'ATTACK_2') this.setFrame('slash2');
-    else this.setFrame('heavy');
-  }
+    this.model.animate(rawDt, this.facingX, this.facingZ, pose, prog);
 
-  private setFrame(frameName: string): void {
-    const idx = this.frameMap[frameName] ?? 0;
-    setSpriteAtlasFrame(this.spriteTex, idx, this.frameCount, this.facingLeft);
-  }
-
-  private syncMesh(): void {
-    this.mesh.position.set(this.x, this.y, this.z);
-    this.mesh.scale.set(this.scaleX, this.scaleY, 1);
-
-    // Visual combat tint feedback: gold gleam during Perfect Parry window, crisp flash on impact!
     if (this.hitFlashTimer > 0) {
-      this.mesh.material.emissive.setHex(this.state === 'PARRY_SUCCESS' ? 0x6b5218 : 0x661a14);
+      this.model.setEmissive(this.state === 'PARRY_SUCCESS' ? 0x6b5218 : 0x661a14);
     } else if (this.isPerfectParryActive()) {
-      this.mesh.material.emissive.setHex(0x3a2c0e);
+      this.model.setEmissive(0x281e08, 0xffd260);
     } else if (this.iframeTimer > 0) {
-      this.mesh.material.emissive.setHex(0x1b2838);
+      this.model.setEmissive(0x162436);
     } else {
-      this.mesh.material.emissive.setHex(0x000000);
+      this.model.setEmissive(0x000000);
     }
   }
 }
